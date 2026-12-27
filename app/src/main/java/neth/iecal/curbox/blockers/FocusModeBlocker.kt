@@ -29,6 +29,7 @@ import neth.iecal.curbox.data.db.AppDatabase
 import neth.iecal.curbox.data.db.BlockEventEntity
 import neth.iecal.curbox.data.db.FocusStatsEntity
 import neth.iecal.curbox.data.models.AppBlockerWarningScreenConfig
+import neth.iecal.curbox.data.models.CycleLockLogic
 import neth.iecal.curbox.data.models.FocusBlockMode
 import neth.iecal.curbox.data.models.ManualFocusGroup
 import neth.iecal.curbox.data.models.PomodoroPhase
@@ -50,7 +51,9 @@ class FocusModeBlocker : BaseBlocker() {
 
     private data class ManualFocusModeData(
         val focusGroupData: ManualFocusGroup,
-        val endTimeInMillis: Long
+        val endTimeInMillis: Long,
+        // 改版：这条数据来自周期锁的锁定阶段（而不是手动专注会话）。
+        val isCycleLock: Boolean = false
     )
 
     companion object {
@@ -151,6 +154,17 @@ class FocusModeBlocker : BaseBlocker() {
         }
     }
 
+    /**
+     * 周期锁（改版新增）：当前阶段的倒计时结束（或检测到已过期）时重新按墙上时钟评估阶段。
+     * 锁定→放行、放行→锁定 的切换都由 applySettings 根据 [CycleLockLogic.phaseAt] 重算，不保存额外状态。
+     */
+    private fun requestCycleTransition() {
+        blockerScope.launchSafely {
+            val settings = service.dataStoreManager.settings.first()
+            applySettings(settings)
+        }
+    }
+
     private suspend fun completeRunningSessions(groupId: String) = statsMutex.withLock {
         val statsDao = AppDatabase.getInstance(service).focusStatsDao()
         val runningSessions = statsDao.getRunningSessions().filter { it.groupId == groupId }
@@ -229,7 +243,12 @@ class FocusModeBlocker : BaseBlocker() {
 
         val currentFocusModeData = focusModeData ?: return
         if (currentFocusModeData.endTimeInMillis <= System.currentTimeMillis()) {
-            requestPhaseTransition(currentFocusModeData.endTimeInMillis)
+            if (currentFocusModeData.isCycleLock) {
+                focusModeData = null
+                requestCycleTransition()
+            } else {
+                requestPhaseTransition(currentFocusModeData.endTimeInMillis)
+            }
             return
         }
 
@@ -360,11 +379,69 @@ class FocusModeBlocker : BaseBlocker() {
         }
     }
 
+    /** 改版：BLOCK_ALL_EXCEPT_SELECTED 时确保系统必要包不被拦截。 */
+    private fun withEssentialPackages(group: ManualFocusGroup): ManualFocusGroup {
+        if (group.blockMode != FocusBlockMode.BLOCK_ALL_EXCEPT_SELECTED) return group
+        val packagesCopy = HashSet(group.packages)
+        packagesCopy.addAll(essentialPackages)
+        return group.copy(packages = packagesCopy)
+    }
+
     /**
      * Applies settings to in-memory state and updates suspended packages.
      * Must be called from a coroutine context.
      */
     private suspend fun applySettings(settings: Settings) {
+        val now = System.currentTimeMillis()
+
+        // 周期锁（改版新增）：锁定阶段拦 App、放行阶段不拦；每个阶段结束靠倒计时通知回调重新评估。
+        // 周期锁激活期间优先于普通手动专注；找不到专注组则视为失效，回落到原有逻辑。
+        val cycleConfig = settings.activeCycleLock
+        val cyclePhase = CycleLockLogic.phaseAt(cycleConfig, now)
+        val cycleGroup = cycleConfig?.let { cfg -> settings.manualFocusGroups.find { it.groupId == cfg.groupId } }
+        if (cyclePhase != null && cycleGroup != null) {
+            val effectiveCycleGroup = withEssentialPackages(cycleGroup)
+            focusModeData = if (cyclePhase.isLocked) {
+                ManualFocusModeData(effectiveCycleGroup, cyclePhase.phaseEnd, isCycleLock = true)
+            } else {
+                null
+            }
+            if (cyclePhase.isLocked) {
+                focusKeywordsPatterns = keywordBlocker.compileKeywords(effectiveCycleGroup.keywords)
+            }
+            withContext(Dispatchers.Main) {
+                notificationManager.startTimer(
+                    totalMillis = (cyclePhase.phaseEnd - now).coerceAtLeast(1L),
+                    timerId = "cycle_lock_${cyclePhase.phaseEnd}",
+                    title = service.getString(
+                        if (cyclePhase.isLocked) {
+                            R.string.notification_title_cycle_lock_locked
+                        } else {
+                            R.string.notification_title_cycle_lock_window
+                        }
+                    ),
+                    onFinishCallback = {
+                        requestCycleTransition()
+                    }
+                )
+            }
+            updateSuspendedPackages(service)
+            // 刚切回锁定阶段时如果目标 App 正停在前台（例如放行窗口结束前一直开着），立刻请回桌面。
+            if (cyclePhase.isLocked) {
+                try {
+                    val foreground = service.activeAppPackage()
+                    if (foreground != null && foreground != service.packageName &&
+                        isAppBlocked(effectiveCycleGroup, foreground)
+                    ) {
+                        onSuspendedAppOpened(foreground)
+                    }
+                } catch (t: Throwable) {
+                    Log.e("FocusMode", "Cycle lock foreground check failed", t)
+                }
+            }
+            return
+        }
+
         val (groupId, endTimeInMillis) = settings.activeManualFocusGroupId
         val currentFocusingGroup = settings.manualFocusGroups.find { it.groupId == groupId }
         if (groupId != null && currentFocusingGroup != null) {
@@ -373,13 +450,7 @@ class FocusModeBlocker : BaseBlocker() {
                 val pomodoro = settings.activePomodoroState
                 val isBreak = pomodoro.isActive && pomodoro.phase == PomodoroPhase.BREAK
                 // Fix: copy the packages set instead of mutating the original data object
-                val effectiveGroup = if (currentFocusingGroup.blockMode == FocusBlockMode.BLOCK_ALL_EXCEPT_SELECTED) {
-                    val packagesCopy = HashSet(currentFocusingGroup.packages)
-                    packagesCopy.addAll(essentialPackages)
-                    currentFocusingGroup.copy(packages = packagesCopy)
-                } else {
-                    currentFocusingGroup
-                }
+                val effectiveGroup = withEssentialPackages(currentFocusingGroup)
                 focusModeData = if (isBreak) {
                     null
                 } else {

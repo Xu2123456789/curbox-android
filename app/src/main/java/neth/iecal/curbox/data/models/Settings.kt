@@ -12,6 +12,11 @@ data class Settings(
      */
     val activeManualFocusGroupId: Pair<String?, Long> = Pair(null, 0),
     val activePomodoroState: PomodoroState = PomodoroState(),
+    /**
+     * 周期锁（改版新增）：锁 D 天 → 放行 W 小时 → 自动回锁，循环进行。null 表示未启用。
+     * 声明为可空是为了兼容旧版 settings.json（缺少该字段时 Gson 会留空）。
+     */
+    val activeCycleLock: CycleLockConfig? = null,
 
     val reelBlockerConfig: ReelBlocker = ReelBlocker(),
     val keywordBlockerConfig: KeywordBlocker = KeywordBlocker(),

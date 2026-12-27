@@ -95,6 +95,8 @@ object SettingsBackupCodec {
         },
         activeManualFocusGroupId = Pair(null, 0L),
         activePomodoroState = PomodoroState(),
+        // 周期锁（改版）属于运行中的状态，不随备份带走。
+        activeCycleLock = null,
         nextWebsiteRecheckTime = 0L,
         missedUsageGaps = emptyList(),
         serviceProtectionConfig = settings.serviceProtectionConfig.copy(appBlockerLastAliveMs = 0L),

@@ -99,6 +99,17 @@
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/btn_timelapse_camera" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCycleLock"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:contentDescription="@string/cycle_lock_title"
+            android:text="@string/cycle_lock_button"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toBottomOf="@+id/btn_focus_beats" />
+
         <ImageButton
             android:id="@+id/btnGoToStats"
             android:layout_width="48dp"

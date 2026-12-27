@@ -19,6 +19,8 @@ import kotlinx.coroutines.withContext
 import neth.iecal.curbox.CrashLogger
 import neth.iecal.curbox.R
 import neth.iecal.curbox.data.models.AppGroup
+import neth.iecal.curbox.data.models.CycleLockConfig
+import neth.iecal.curbox.data.models.CycleLockLogic
 import neth.iecal.curbox.data.models.GatedSettingsField
 import neth.iecal.curbox.data.models.GhostAppsConfig
 import neth.iecal.curbox.data.models.MissedUsageGap
@@ -420,6 +422,7 @@ class DataStoreManager(private val context: Context) {
                 autoDndGroups = current.autoDndGroups,
                 activeManualFocusGroupId = current.activeManualFocusGroupId,
                 activePomodoroState = current.activePomodoroState,
+                activeCycleLock = current.activeCycleLock,
                 reelBlockerConfig = current.reelBlockerConfig,
                 keywordBlockerConfig = current.keywordBlockerConfig,
                 isReelCounterOn = current.isReelCounterOn,
@@ -581,6 +584,31 @@ class DataStoreManager(private val context: Context) {
                 activePomodoroState = PomodoroState()
             )
         }
+    }
+
+    /**
+     * 周期锁（改版新增）：开始（或替换）周期锁。立即进入锁定阶段。
+     */
+    suspend fun startCycleLock(config: CycleLockConfig) {
+        settingsDataStore.updateData { current ->
+            current.copy(activeCycleLock = config.copy(isActive = true))
+        }
+    }
+
+    /**
+     * 周期锁（改版新增）：停止周期锁。只在放行窗口内允许；锁定期内什么都不做并返回 false。
+     */
+    suspend fun stopCycleLock(): Boolean {
+        var stopped = false
+        settingsDataStore.updateData { current ->
+            val config = current.activeCycleLock
+            if (config == null || !config.isActive) return@updateData current
+            val phase = CycleLockLogic.phaseAt(config, System.currentTimeMillis())
+            if (phase != null && phase.isLocked) return@updateData current
+            stopped = true
+            current.copy(activeCycleLock = null)
+        }
+        return stopped
     }
 
     suspend fun updateReelBlockerConfig(config: neth.iecal.curbox.data.models.ReelBlocker) {

@@ -15,6 +15,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import neth.iecal.curbox.blockers.FocusModeBlocker
 import neth.iecal.curbox.data.models.GrayscaleGroup
+import neth.iecal.curbox.data.models.CycleLockConfig
+import neth.iecal.curbox.data.models.CycleLockLogic
 import neth.iecal.curbox.data.models.ManualFocusGroup
 import neth.iecal.curbox.data.models.PomodoroPhase
 import neth.iecal.curbox.data.models.PomodoroState
@@ -92,6 +94,10 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private val _currentPomodoroState = MutableStateFlow(PomodoroState())
     val currentPomodoroState: StateFlow<PomodoroState> = _currentPomodoroState
 
+    /** 周期锁（改版新增）：当前生效的配置，null 表示未启用。 */
+    private val _cycleLock = MutableStateFlow<CycleLockConfig?>(null)
+    val cycleLock: StateFlow<CycleLockConfig?> = _cycleLock
+
     private var timerJob: Job? = null
     private var _currentRunningTimer = MutableStateFlow<Long>(0L)
     var currentRunningTimer: StateFlow<Long> = _currentRunningTimer
@@ -109,6 +115,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 _autoDndGroups.value = settings.autoDndGroups
                 _currentPomodoroState.value = settings.activePomodoroState
                 _currentRunningFocus.value = settings.activeManualFocusGroupId
+                _cycleLock.value = settings.activeCycleLock
 
                 if (selectedGroup == null) selectedGroup = lastUsedGroup(settings.manualFocusGroups)
 
@@ -183,6 +190,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun startFocusing(screenConsent: Intent? = null): Job? {
         if(selectedGroup == null) return null
+        // 周期锁（改版）：运行期间不允许开始普通专注会话，避免两者状态互相覆盖。
+        if (_cycleLock.value?.isActive == true) return null
         val pomodoroState = if (isPomodoroEnabled) {
             PomodoroState(
                 isActive = true,
@@ -350,6 +359,28 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     fun addGroup(group: ManualFocusGroup) {
         val updatedGroups = _groups.value.toMutableList().apply { add(group) }
         updateGroups(updatedGroups)
+    }
+
+    /** 周期锁（改版新增）：开始新的周期锁，立即进入锁定阶段。下次打开弹窗时沏用上次填的值。 */
+    fun startCycleLock(config: CycleLockConfig) {
+        viewModelScope.launch {
+            prefs.edit()
+                .putInt("cycleLockDays", (config.lockMillis / CycleLockLogic.DAY_MS).toInt())
+                .putInt("cycleLockWindowHours", (config.windowMillis / CycleLockLogic.HOUR_MS).toInt())
+                .putString("lastFocusGroupId", config.groupId)
+                .apply()
+            dataStoreManager.startCycleLock(config)
+            requestFocusBlockerRefresh()
+        }
+    }
+
+    /** 周期锁（改版新增）：只在放行窗口内能停；锁定期内 DataStore 会拒绝，结果通过 [onResult] 回调。 */
+    fun stopCycleLock(onResult: ((Boolean) -> Unit)? = null) {
+        viewModelScope.launch {
+            val stopped = dataStoreManager.stopCycleLock()
+            if (stopped) requestFocusBlockerRefresh()
+            onResult?.invoke(stopped)
+        }
     }
 
     fun removeGroup(group: ManualFocusGroup) {

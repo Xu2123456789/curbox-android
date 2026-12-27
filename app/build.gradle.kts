@@ -106,7 +106,8 @@ android {
         // Fully offline.
         create("fdroid") {
             dimension = "version"
-            versionNameSuffix = "-fdroid"
+            // 改版：版本名带 -cycle，和官方 F-Droid 版区分。
+            versionNameSuffix = "-cycle"
             buildConfigField("Boolean", "FDROID_VARIANT", "true")
         }
 

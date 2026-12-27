@@ -1990,4 +1990,40 @@
     <string name="backup_restore_title">有备份吗？</string>
     <string name="backup_restore_intro">完成设置前恢复你的设置和规则。之后无法再恢复。</string>
     <string name="scheduled_notifications_access_message">Curbox 需要通知访问权限，才能将通知暂存到你选择的时间。Curbox 不会读取、保存或发送通知内容。</string>
+
+
+
+    <!-- 周期锁（改版新增） -->
+    <string name="cycle_lock_button">周期锁</string>
+    <string name="cycle_lock_button_locked">周期锁 · 锁定中 剩 %1$s</string>
+    <string name="cycle_lock_button_window">周期锁 · 放行中 剩 %1$s</string>
+    <string name="cycle_lock_title">周期锁</string>
+    <string name="cycle_lock_days_hint">锁定天数</string>
+    <string name="cycle_lock_days_suffix">天</string>
+    <string name="cycle_lock_hours_hint">放行时长</string>
+    <string name="cycle_lock_hours_suffix">小时</string>
+    <string name="cycle_lock_group_hint">要锁的应用（专注组）</string>
+    <string name="cycle_lock_summary">将锁定所选应用 %1$d 天，然后放行 %2$d 小时，到期自动重新锁定，循环往复；锁定期内不能停止，只能在放行时手动停止。</string>
+    <string name="cycle_lock_summary_invalid">请填整数天数（1–3650）和小时数（1–8760）。</string>
+    <string name="cycle_lock_error_days">1–3650 天</string>
+    <string name="cycle_lock_error_hours">1–8760 小时</string>
+    <string name="cycle_lock_start">开始周期锁</string>
+    <string name="cycle_lock_started">周期锁已开始：锁定 %1$d 天</string>
+    <string name="cycle_lock_close">关闭</string>
+    <string name="cycle_lock_stop">停止周期锁</string>
+    <string name="cycle_lock_stop_title">停止周期锁？</string>
+    <string name="cycle_lock_stop_message">停止后到再次开启周期锁之前，所选应用不再受限。</string>
+    <string name="cycle_lock_stopped">周期锁已停止</string>
+    <string name="cycle_lock_stop_locked_only">锁定期内不能停止，请等到放行窗口再停。</string>
+    <string name="cycle_lock_status_locked">状态：锁定中\n目标：%2$s\n距下次放行：%1$s\n循环：锁 %3$d 天 → 放行 %4$s → 再锁 %3$d 天\n锁定期内无法停止，放行窗口内才能停止。</string>
+    <string name="cycle_lock_status_window">状态：放行中\n目标：%2$s\n距重新锁定：%1$s\n循环：锁 %3$d 天 → 放行 %4$s → 再锁 %3$d 天\n现在可停止周期锁。</string>
+    <string name="cycle_lock_group_missing">这个周期锁对应的专注组已经不存在了，你可以停止周期锁。</string>
+    <string name="cycle_lock_no_groups">请先创建一个专注组，选好要锁的应用。</string>
+    <string name="cycle_lock_running_block_start">周期锁运行中：请先在放行窗口内停止周期锁，再开始普通专注。</string>
+    <string name="cycle_lock_duration_days_hours">%1$d 天 %2$d 小时</string>
+    <string name="cycle_lock_duration_hours_minutes">%1$d 小时 %2$d 分钟</string>
+    <string name="cycle_lock_duration_minutes">%1$d 分钟</string>
+    <string name="cycle_lock_hours_value">%1$d 小时</string>
+    <string name="notification_title_cycle_lock_locked">周期锁：锁定中 · 倒计时结束自动放行</string>
+    <string name="notification_title_cycle_lock_window">周期锁：放行中 · 倒计时结束重新锁定</string>
 </resources>

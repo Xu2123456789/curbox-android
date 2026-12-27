@@ -35,11 +35,20 @@ import java.util.Locale
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import android.widget.Toast
+import android.text.Editable
+import android.text.TextWatcher
+import android.widget.TextView
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.delay
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import neth.iecal.curbox.nfc.NfcFocusHandler
 import neth.iecal.curbox.nfc.NfcUnlockUtils
 import neth.iecal.curbox.utils.ViewUtils
 import neth.iecal.curbox.R
+import neth.iecal.curbox.data.models.CycleLockConfig
+import neth.iecal.curbox.data.models.CycleLockLogic
 import neth.iecal.curbox.data.models.PomodoroPhase
 import neth.iecal.curbox.databinding.FragmentFocusBinding
 import neth.iecal.curbox.databinding.BottomSheetFocusBeatsBinding
@@ -195,6 +204,16 @@ class FocusFragment : Fragment() {
                             // Reset state when timer stops
                             lastTotalMinutesLeft = -1.0
                         }
+                    }
+                }
+                launch {
+                    viewModel.cycleLock.collect { cfg -> updateCycleLockButton(cfg) }
+                }
+                launch {
+                    // 周期锁按钮上的剩余时间每 15 秒刷一次（跨越阶段边界时也能及时切文字）。
+                    while (true) {
+                        updateCycleLockButton(viewModel.cycleLock.value)
+                        delay(15_000L)
                     }
                 }
             }
@@ -421,6 +440,9 @@ class FocusFragment : Fragment() {
         binding.btnStartConfig.setOnClickListener {
             if (viewModel.currentRunningFocus.value.first != null) {
                 viewModel.forceStopFocus()
+            } else if (viewModel.cycleLock.value?.isActive == true) {
+                // 周期锁（改版）：运行期间不能开始普通专注。
+                Toast.makeText(requireContext(), R.string.cycle_lock_running_block_start, Toast.LENGTH_LONG).show()
             } else {
                 FocusSetupBottomSheet().show(parentFragmentManager, FocusSetupBottomSheet.FRAGMENT_ID)
             }
@@ -437,7 +459,218 @@ class FocusFragment : Fragment() {
         binding.btnWriteFocusNfc.setOnClickListener {
             showWriteFocusNfcDialog()
         }
+
+        // 周期锁（改版新增）：入口按钮。
+        binding.btnCycleLock.setOnClickListener {
+            showCycleLockDialog()
+        }
     }
+
+    // ===================== 周期锁（改版新增） =====================
+
+    /** 把毫秒时长格式化成“X 天 Y 小时 / X 小时 Y 分钟 / X 分钟”这样的可读文字（向上取整到分钟）。 */
+    private fun formatCycleDuration(ms: Long): String {
+        val totalMinutes = (ms.coerceAtLeast(0L) + 59_999L) / 60_000L
+        val days = totalMinutes / (24 * 60)
+        val hours = (totalMinutes % (24 * 60)) / 60
+        val minutes = totalMinutes % 60
+        return when {
+            days > 0 -> getString(R.string.cycle_lock_duration_days_hours, days, hours)
+            hours > 0 -> getString(R.string.cycle_lock_duration_hours_minutes, hours, minutes)
+            else -> getString(R.string.cycle_lock_duration_minutes, minutes)
+        }
+    }
+
+    /** 放行时长（小时）的文字，例如“24 小时”或“1 小时 30 分钟”。 */
+    private fun formatCycleWindow(millis: Long): String {
+        val hours = millis / CycleLockLogic.HOUR_MS
+        val restMinutes = (millis % CycleLockLogic.HOUR_MS) / CycleLockLogic.MINUTE_MS
+        return if (restMinutes == 0L) {
+            getString(R.string.cycle_lock_hours_value, hours)
+        } else {
+            getString(R.string.cycle_lock_duration_hours_minutes, hours, restMinutes)
+        }
+    }
+
+    /** 刷新“周期锁”按钮上的状态文字：未启用 / 锁定中剩多久 / 放行中剩多久。 */
+    private fun updateCycleLockButton(cfg: CycleLockConfig?) {
+        val b = _binding ?: return
+        val now = System.currentTimeMillis()
+        val phase = cfg?.takeIf { it.isActive }?.let { CycleLockLogic.phaseAt(it, now) }
+        val group = cfg?.let { c -> viewModel.groups.value.find { it.groupId == c.groupId } }
+        b.btnCycleLock.text = when {
+            phase != null && group != null && phase.isLocked ->
+                getString(R.string.cycle_lock_button_locked, formatCycleDuration(phase.phaseEnd - now))
+            phase != null && group != null ->
+                getString(R.string.cycle_lock_button_window, formatCycleDuration(phase.phaseEnd - now))
+            else -> getString(R.string.cycle_lock_button)
+        }
+    }
+
+    private fun showCycleLockDialog() {
+        val cfg = viewModel.cycleLock.value?.takeIf { it.isActive }
+        if (cfg == null) {
+            showStartCycleLockDialog()
+            return
+        }
+        val ctx = requireContext()
+        val now = System.currentTimeMillis()
+        val phase = CycleLockLogic.phaseAt(cfg, now)
+        val group = viewModel.groups.value.find { it.groupId == cfg.groupId }
+        if (phase == null || group == null) {
+            // 配置失效（专注组被删等）：允许直接停止。
+            MaterialAlertDialogBuilder(ctx)
+                .setTitle(R.string.cycle_lock_title)
+                .setMessage(R.string.cycle_lock_group_missing)
+                .setPositiveButton(R.string.cycle_lock_stop) { _, _ -> viewModel.stopCycleLock() }
+                .setNegativeButton(R.string.cycle_lock_close, null)
+                .show()
+            return
+        }
+        val lockDays = (cfg.lockMillis / CycleLockLogic.DAY_MS).toInt()
+        val windowText = formatCycleWindow(cfg.windowMillis)
+        val groupName = group.groupName.ifBlank { getString(R.string.focus_nfc_unnamed_group) }
+        val remaining = formatCycleDuration(phase.phaseEnd - now)
+        val message = if (phase.isLocked) {
+            getString(R.string.cycle_lock_status_locked, remaining, groupName, lockDays, windowText)
+        } else {
+            getString(R.string.cycle_lock_status_window, remaining, groupName, lockDays, windowText)
+        }
+        val builder = MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.cycle_lock_title)
+            .setMessage(message)
+            .setNegativeButton(R.string.cycle_lock_close, null)
+        if (phase.isLocked) {
+            // 锁定期内按钮存在但不可点，并写明原因。
+            builder.setPositiveButton(R.string.cycle_lock_stop, null)
+        } else {
+            builder.setPositiveButton(R.string.cycle_lock_stop) { _, _ -> confirmStopCycleLock() }
+        }
+        val dialog = builder.create()
+        dialog.setOnShowListener {
+            if (phase.isLocked) {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+            }
+        }
+        dialog.show()
+    }
+
+    private fun confirmStopCycleLock() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.cycle_lock_stop_title)
+            .setMessage(R.string.cycle_lock_stop_message)
+            .setPositiveButton(R.string.cycle_lock_stop) { _, _ ->
+                viewModel.stopCycleLock { stopped ->
+                    Toast.makeText(
+                        requireContext(),
+                        if (stopped) R.string.cycle_lock_stopped else R.string.cycle_lock_stop_locked_only,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun showStartCycleLockDialog() {
+        val groups = viewModel.groups.value
+        if (groups.isEmpty()) {
+            Toast.makeText(requireContext(), R.string.cycle_lock_no_groups, Toast.LENGTH_LONG).show()
+            return
+        }
+        val ctx = requireContext()
+        val view = layoutInflater.inflate(R.layout.dialog_cycle_lock, null)
+        val daysLayout = view.findViewById<TextInputLayout>(R.id.cycle_days_layout)
+        val hoursLayout = view.findViewById<TextInputLayout>(R.id.cycle_hours_layout)
+        val daysInput = view.findViewById<TextInputEditText>(R.id.cycle_days_input)
+        val hoursInput = view.findViewById<TextInputEditText>(R.id.cycle_hours_input)
+        val groupInput = view.findViewById<MaterialAutoCompleteTextView>(R.id.cycle_group_input)
+        val summary = view.findViewById<TextView>(R.id.cycle_summary)
+
+        // 焏用上次填的天数/小时数；首次默认锁 30 天、放行 24 小时。
+        val prefs = ctx.getSharedPreferences("AppPreferences", android.content.Context.MODE_PRIVATE)
+        daysInput.setText(prefs.getInt("cycleLockDays", 30).toString())
+        hoursInput.setText(prefs.getInt("cycleLockWindowHours", 24).toString())
+
+        val groupNames = groups.map { it.groupName.ifBlank { getString(R.string.focus_nfc_unnamed_group) } }
+        groupInput.setSimpleItems(groupNames.toTypedArray())
+        val lastGroupId = prefs.getString("lastFocusGroupId", null)
+        var groupIdx = groups.indexOfFirst { it.groupId == lastGroupId }
+        if (groupIdx < 0) groupIdx = 0
+        groupInput.setText(groupNames[groupIdx], false)
+        groupInput.setOnItemClickListener { _, _, position, _ -> groupIdx = position }
+
+        fun refreshSummary() {
+            val days = daysInput.text?.toString()?.toIntOrNull()
+            val hours = hoursInput.text?.toString()?.toIntOrNull()
+            val valid = days != null && hours != null &&
+                days in CycleLockLogic.MIN_LOCK_DAYS..CycleLockLogic.MAX_LOCK_DAYS &&
+                hours in CycleLockLogic.MIN_WINDOW_HOURS..CycleLockLogic.MAX_WINDOW_HOURS
+            summary.text = if (valid) {
+                getString(R.string.cycle_lock_summary, days, hours)
+            } else {
+                getString(R.string.cycle_lock_summary_invalid)
+            }
+        }
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                daysLayout.error = null
+                hoursLayout.error = null
+                refreshSummary()
+            }
+        }
+        daysInput.addTextChangedListener(watcher)
+        hoursInput.addTextChangedListener(watcher)
+        refreshSummary()
+
+        val hostWindow = activity?.window
+        val prevSoftInput = hostWindow?.attributes?.softInputMode
+        val dialog = MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.cycle_lock_title)
+            .setView(view)
+            .setPositiveButton(R.string.cycle_lock_start, null)
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        hostWindow?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        dialog.setOnDismissListener {
+            prevSoftInput?.let { hostWindow.setSoftInputMode(it) }
+        }
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val days = daysInput.text?.toString()?.toIntOrNull()
+                val hours = hoursInput.text?.toString()?.toIntOrNull()
+                var ok = true
+                if (days == null || days !in CycleLockLogic.MIN_LOCK_DAYS..CycleLockLogic.MAX_LOCK_DAYS) {
+                    daysLayout.error = getString(R.string.cycle_lock_error_days)
+                    ok = false
+                }
+                if (hours == null || hours !in CycleLockLogic.MIN_WINDOW_HOURS..CycleLockLogic.MAX_WINDOW_HOURS) {
+                    hoursLayout.error = getString(R.string.cycle_lock_error_hours)
+                    ok = false
+                }
+                if (!ok || days == null || hours == null) return@setOnClickListener
+                val config = CycleLockConfig(
+                    isActive = true,
+                    groupId = groups[groupIdx].groupId,
+                    lockMillis = days * CycleLockLogic.DAY_MS,
+                    windowMillis = hours * CycleLockLogic.HOUR_MS,
+                    anchorAt = System.currentTimeMillis()
+                )
+                viewModel.startCycleLock(config)
+                dialog.dismiss()
+                Toast.makeText(
+                    requireContext(),
+                    getString(R.string.cycle_lock_started, days),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+        dialog.show()
+    }
+
+    // =================== 周期锁（改版新增）结束 ===================
 
     private fun showAddTimeDialog() {
         val labels = addTimeOptions.map { minutes ->
