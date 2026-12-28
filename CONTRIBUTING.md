@@ -1,5 +1,7 @@
 # Contributing to Curbox
 
+English · [简体中文](CONTRIBUTING.zh-CN.md)
+
 Thank you for your interest in contributing to Curbox! Curbox is an advanced screentime management tool for Android that utilizes accessibility services to help users manage their digital well-being.
 
 ## Index

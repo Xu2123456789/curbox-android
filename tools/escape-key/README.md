@@ -1,5 +1,7 @@
 # Escape keys
 
+English · [简体中文](README.zh-CN.md)
+
 An escape key gets someone out of their own locks. One key starts every waiting settings change,
 turns the settings change delay and "After I unlock" off, and unlocks Commitment Lock.
 Blocks themselves stay on.

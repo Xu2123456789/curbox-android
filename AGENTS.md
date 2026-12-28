@@ -1,5 +1,7 @@
 # Curbox agent guide
 
+English · [简体中文](AGENTS.zh-CN.md)
+
 Curbox is an offline Android screen time manager. One accessibility service blocks apps, short videos, keywords, and selected UI elements, and tracks usage.
 
 This file applies to the whole repository and is the single source of agent instructions. `CLAUDE.md` only imports it, so edit this file. If code and this guide disagree, trust the code and say so in the handoff.

@@ -1,5 +1,7 @@
 # Curbox API integration guide
 
+English · [简体中文](CURBOX_API.zh-CN.md)
+
 This document describes the public API implemented in this repository, including custom warning
 screen requirements and the security hardening in the current source. Use it as a reference when
 building an Android client or giving implementation instructions to a coding agent.

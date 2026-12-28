@@ -3,6 +3,10 @@
 </p>
 
 <p align="center">
+  <b>English</b> · <a href="Readme.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
   <a href="https://play.google.com/store/apps/details?id=neth.iecal.curbox"><img alt="Get it on Google Play" src="https://img.shields.io/badge/Google_Play-0A0E0D?style=for-the-badge&logo=googleplay&logoColor=86D7C4"></a>
   <a href="https://f-droid.org/packages/neth.iecal.curbox"><img alt="Get it on F-Droid" src="https://img.shields.io/badge/F--Droid-0A0E0D?style=for-the-badge&logo=fdroid&logoColor=86D7C4"></a>
   <a href="https://github.com/curbox-app/curbox-android/releases/latest"><img alt="Download the APK from GitHub" src="https://img.shields.io/badge/GitHub_APK-0A0E0D?style=for-the-badge&logo=github&logoColor=86D7C4"></a>
