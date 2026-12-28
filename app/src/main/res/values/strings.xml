@@ -2368,6 +2368,7 @@
 
 
 
+
     <!-- 周期锁（改版新增） -->
     <string name="cycle_lock_button">Cycle lock</string>
     <string name="cycle_lock_button_locked">Cycle lock · locked, %1$s left</string>
@@ -2403,4 +2404,10 @@
     <string name="cycle_lock_hours_value">%1$d h</string>
     <string name="notification_title_cycle_lock_locked">Cycle lock: locked · opens when the countdown ends</string>
     <string name="notification_title_cycle_lock_window">Cycle lock: open · locks again when the countdown ends</string>
+    <string name="about_developer_row_hint">Who made Curbox and how to reach them</string>
+    <string name="donate_row_hint">Support the development of Curbox</string>
+    <string name="miui_autostart_title">Keep Curbox alive on Xiaomi / Redmi</string>
+    <string name="miui_autostart_message">MIUI / HyperOS turns off Curbox\'s accessibility (App Blocker) permission when Curbox is cleared from recents or battery restricted. To keep the cycle lock working:\n1. Settings → Apps → Manage apps → Curbox → Autostart: turn it on.\n2. Battery saver: No restrictions.\n3. Lock Curbox in the recents screen and avoid swiping it away.\n4. Re-enable Curbox App Blocker in Accessibility.</string>
+    <string name="miui_autostart_open_autostart">Autostart settings</string>
+    <string name="miui_autostart_open_details">App info</string>
 </resources>

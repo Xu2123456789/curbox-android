@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -73,6 +74,11 @@ class FocusModeBlocker : BaseBlocker() {
     private var lastPackage = ""
     private var lastBlockTime = 0L
     private var lastWebsiteCheckTime = 0L
+    // 改版：防止短时间内反复请回桌面/重启提示页；周期锁配置异步重载的节流时间。
+    @Volatile private var lastBlockActionMs = 0L
+    @Volatile private var lastCycleLoadAttemptMs = 0L
+    /** 周期锁刚生效时延迟复查一次前台，覆盖 App 刚启动、窗口切换尚未完成的情况。 */
+    private val cycleForegroundRecheck = Runnable { checkCycleLockForeground() }
     private lateinit var service: AppBlockerService
     private lateinit var notificationManager: TimerNotification
     private lateinit var soundPlayer: FocusModeSoundPlayer
@@ -245,7 +251,8 @@ class FocusModeBlocker : BaseBlocker() {
     fun doFocusModeCheck(event: AccessibilityEvent?) {
         val packageName = event?.let(service.webAppResolver::appPackageOf) ?: return
         if (packageName == service.packageName) return
-        if (!service.isDelayOver(1000)) return
+        // 改版：不再在入口用 1 秒节流直接吞掉事件；被锁 App 第一次（或很快再次）打开时也要立即拦住，
+        // 重复事件只在 blockAppNow 的调用处做短时间节流。
 
         var currentFocusModeData = focusModeData
         if (currentFocusModeData == null) {
@@ -254,7 +261,12 @@ class FocusModeBlocker : BaseBlocker() {
             // 就在用户打开 App 的这一刻恢复锁定状态，并在本次事件里立即完成拦截。
             val cycleConfig = cycleLockConfig
             val lockedGroup = cycleLockGroup
-            if (cycleConfig == null || lockedGroup == null) return
+            if (cycleConfig == null || lockedGroup == null) {
+                // 改版：服务刚连接、或周期锁刚开启时 applySettings 可能还没跑完。
+                // 异步把最新设置读出来应用一次（内部会在锁定阶段做前台兜底检查）。
+                ensureCycleLockLoaded()
+                return
+            }
             val nowMs = System.currentTimeMillis()
             if (nowMs - lastCycleFallbackCheckMs >= 500L) {
                 lastCycleFallbackCheckMs = nowMs
@@ -286,9 +298,11 @@ class FocusModeBlocker : BaseBlocker() {
         if (isAppBlocked(currentFocusModeData.focusGroupData, packageName) &&
             (isNewApp || service.activeAppPackage() == packageName)
         ) {
-            service.pressHome()
-            showBlockedScreen(packageName, isPressHome = true)
-            Log.d("focus mode","home pressed $packageName")
+            // 改版：新打开的被锁 App 立即拦；同一 App 的连续事件每 1 秒最多再动作一次。
+            val nowMs = SystemClock.uptimeMillis()
+            if (isNewApp || nowMs - lastBlockActionMs >= 1000L) {
+                blockAppNow(packageName)
+            }
             return
         }
 
@@ -308,6 +322,41 @@ class FocusModeBlocker : BaseBlocker() {
                     }
                 }
             }
+        }
+    }
+
+    /** 改版：把被锁 App 请回桌面并弹拦截页。 */
+    private fun blockAppNow(packageName: String) {
+        lastBlockActionMs = SystemClock.uptimeMillis()
+        service.pressHome()
+        showBlockedScreen(packageName, isPressHome = true)
+        Log.d("focus mode", "home pressed $packageName")
+    }
+
+    /** 改版：服务启动或周期锁刚开启时设置可能还没读到内存，这里补一次异步加载。 */
+    private fun ensureCycleLockLoaded() {
+        val nowMs = SystemClock.uptimeMillis()
+        if (nowMs - lastCycleLoadAttemptMs < 1000L) return
+        lastCycleLoadAttemptMs = nowMs
+        blockerScope.launchSafely {
+            applySettings(service.dataStoreManager.settings.first())
+        }
+    }
+
+    /** 改版：周期锁锁定阶段检查当前前台 App 是否属于被锁组，若是则立即拦下。 */
+    private fun checkCycleLockForeground() {
+        val data = focusModeData ?: return
+        if (!data.isCycleLock || data.endTimeInMillis <= System.currentTimeMillis()) return
+        try {
+            val foreground = service.activeAppPackage() ?: return
+            if (foreground == service.packageName) return
+            if (!isAppBlocked(data.focusGroupData, foreground)) return
+            val nowMs = SystemClock.uptimeMillis()
+            if (nowMs - lastBlockActionMs < 500L) return
+            lastPackage = ""
+            blockAppNow(foreground)
+        } catch (t: Throwable) {
+            Log.e("FocusMode", "Cycle lock foreground check failed", t)
         }
     }
 
@@ -333,8 +382,7 @@ class FocusModeBlocker : BaseBlocker() {
         }
         if (!isAppBlocked(currentFocusModeData.focusGroupData, packageName)) return false
         lastPackage = ""
-        service.pressHome()
-        showBlockedScreen(packageName, isPressHome = true)
+        blockAppNow(packageName)
         return true
     }
 
@@ -464,18 +512,12 @@ class FocusModeBlocker : BaseBlocker() {
                 )
             }
             updateSuspendedPackages(service)
-            // 刚切回锁定阶段时如果目标 App 正停在前台（例如放行窗口结束前一直开着），立刻请回桌面。
+            // 刚切回锁定阶段时如果目标 App 正停在前台（例如放行窗口结束前一直开着），立刻请回桌面；
+            // 再延迟复查一次，覆盖 App 刚启动、窗口还未切换完成的情况。
             if (cyclePhase.isLocked) {
-                try {
-                    val foreground = service.activeAppPackage()
-                    if (foreground != null && foreground != service.packageName &&
-                        isAppBlocked(effectiveCycleGroup, foreground)
-                    ) {
-                        onSuspendedAppOpened(foreground)
-                    }
-                } catch (t: Throwable) {
-                    Log.e("FocusMode", "Cycle lock foreground check failed", t)
-                }
+                checkCycleLockForeground()
+                warningHandler.removeCallbacks(cycleForegroundRecheck)
+                warningHandler.postDelayed(cycleForegroundRecheck, 700L)
             }
             return
         }

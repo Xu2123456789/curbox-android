@@ -35,6 +35,8 @@ import neth.iecal.curbox.CrashLogger
 import neth.iecal.curbox.R
 import neth.iecal.curbox.data.db.AppDatabase
 import neth.iecal.curbox.data.models.GatedSettingsField
+import neth.iecal.curbox.databinding.DialogAboutDeveloperBinding
+import neth.iecal.curbox.databinding.DialogDonateBinding
 import neth.iecal.curbox.databinding.FragmentInfoBinding
 import neth.iecal.curbox.databinding.ItemThemeOptionBinding
 import neth.iecal.curbox.tipjar.TipJar
@@ -126,26 +128,54 @@ class InfoFragment : Fragment() {
     }
 
     private fun setupGiving() {
-        binding.cardDonate.isVisible = DonationPrompt.canGive
-        if (!DonationPrompt.canGive) return
-        binding.textDonateTitle.setText(DonationPrompt.giveText(R.string.donate_title, R.string.tip_jar_title))
-        binding.textDonatePitch.setText(DonationPrompt.giveText(R.string.donate_pitch, R.string.tip_jar_pitch))
-        binding.btnDonate.setText(DonationPrompt.giveText(R.string.btn_donate, R.string.btn_tip))
-        binding.btnShare.setText(DonationPrompt.giveText(R.string.cannot_donate_share, R.string.cannot_tip_share))
-        binding.btnDonate.setOnClickListener { DonationPrompt.give(requireActivity()) }
+        // 改版：捐赠入口收进底部「关于」分区，不在信息页顶部直接展示。
+        val canGive = DonationPrompt.canGive
+        binding.rowDonate.isVisible = canGive
+        if (!canGive) return
+        binding.textDonateRowTitle.setText(DonationPrompt.giveText(R.string.donate_title, R.string.tip_jar_title))
+        binding.rowDonate.setOnClickListener { showDonateDialog() }
+    }
+
+    private fun showDonateDialog() {
+        val dialogBinding = DialogDonateBinding.inflate(layoutInflater)
+        dialogBinding.textDonatePitch.setText(
+            DonationPrompt.giveText(R.string.donate_pitch, R.string.tip_jar_pitch)
+        )
+        dialogBinding.btnDonate.setText(DonationPrompt.giveText(R.string.btn_donate, R.string.btn_tip))
+        dialogBinding.btnShare.setText(
+            DonationPrompt.giveText(R.string.cannot_donate_share, R.string.cannot_tip_share)
+        )
+        dialogBinding.btnDonate.setOnClickListener { DonationPrompt.give(requireActivity()) }
+        dialogBinding.btnShare.setOnClickListener { shareProject() }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(DonationPrompt.giveText(R.string.donate_title, R.string.tip_jar_title))
+            .setView(dialogBinding.root)
+            .setNegativeButton(R.string.close, null)
+            .show()
         if (!BuildConfig.SUPPORTS_TIP_JAR) return
 
         TipJar.refresh(requireContext())
         viewLifecycleOwner.lifecycleScope.launch {
             combine(TipJar.tipsGiven, TipJar.monthly) { tips, monthly -> tips to monthly }.collect { (tips, monthly) ->
-                binding.textTipsGiven.isVisible = tips > 0 || monthly != null
-                binding.textTipsGiven.text = if (monthly != null) {
+                dialogBinding.textTipsGiven.isVisible = tips > 0 || monthly != null
+                dialogBinding.textTipsGiven.text = if (monthly != null) {
                     getString(R.string.tip_jar_monthly_supporter)
                 } else {
                     resources.getQuantityString(R.plurals.tip_jar_tips_given, tips, tips)
                 }
             }
         }
+    }
+
+    private fun showAboutDeveloperDialog() {
+        val dialogBinding = DialogAboutDeveloperBinding.inflate(layoutInflater)
+        dialogBinding.btnFollowGithub.setOnClickListener { openUrl("https://github.com/nethical6") }
+        dialogBinding.btnFollowX.setOnClickListener { openUrl("https://x.com/nethical6") }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.about_the_developer)
+            .setView(dialogBinding.root)
+            .setNegativeButton(R.string.close, null)
+            .show()
     }
 
     private fun setupBackup() {
@@ -481,20 +511,12 @@ class InfoFragment : Fragment() {
             openUrl("https://curbox.app/docs/")
         }
 
-        binding.btnFollowGithub.setOnClickListener {
-            openUrl("https://github.com/nethical6")
-        }
-
-        binding.btnFollowX.setOnClickListener {
-            openUrl("https://x.com/nethical6")
+        binding.rowAboutDeveloper.setOnClickListener {
+            showAboutDeveloperDialog()
         }
 
         binding.cardContributors.setOnClickListener {
             parentFragmentManager.openScreen(ContributorsFragment())
-        }
-
-        binding.btnShare.setOnClickListener {
-            shareProject()
         }
 
         binding.cardDiscord.setOnClickListener {

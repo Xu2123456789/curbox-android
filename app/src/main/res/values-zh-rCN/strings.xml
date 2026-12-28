@@ -1994,6 +1994,7 @@
 
 
 
+
     <!-- 周期锁（改版新增） -->
     <string name="cycle_lock_button">周期锁</string>
     <string name="cycle_lock_button_locked">周期锁 · 锁定中 剩 %1$s</string>
@@ -2029,4 +2030,10 @@
     <string name="cycle_lock_hours_value">%1$d 小时</string>
     <string name="notification_title_cycle_lock_locked">周期锁：锁定中 · 倒计时结束自动放行</string>
     <string name="notification_title_cycle_lock_window">周期锁：放行中 · 倒计时结束重新锁定</string>
+    <string name="about_developer_row_hint">了解作者与联系方式</string>
+    <string name="donate_row_hint">支持 Curbox 的开发</string>
+    <string name="miui_autostart_title">小米/红米（MIUI/澎湃OS）保活提示</string>
+    <string name="miui_autostart_message">MIUI/澎湃OS 在清理后台或省电限制时会关闭 Curbox 的无障碍（应用拦截）权限。要保持周期锁生效，请：\n1. 设置 → 应用设置 → 应用管理 → Curbox → 打开「自启动」；\n2. 省电策略设为「无限制」；\n3. 在最近任务里给 Curbox 加锁，尽量不要把它划掉；\n4. 无障碍里重新开启「Curbox 应用拦截」。</string>
+    <string name="miui_autostart_open_autostart">打开自启动设置</string>
+    <string name="miui_autostart_open_details">应用详情</string>
 </resources>

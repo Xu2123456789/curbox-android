@@ -183,8 +183,8 @@ class FragmentActivity : AppCompatActivity() {
                     lifecycleScope.launch {
                         // Comes before the other prompts, since the user's protection is off until they act.
                         if (maybeAskToSetUpLockAgain() || showedAnnouncement) return@launch
-                        val showedCommunity = CommunityPrompt.maybeShow(this@FragmentActivity)
-                        if (!showedCommunity) neth.iecal.curbox.utils.DonationPrompt.maybeShow(this@FragmentActivity)
+                        // 改版：不再自动弹出捐赠提示，捐赠入口只保留在信息页底部「关于」里。
+                        CommunityPrompt.maybeShow(this@FragmentActivity)
                     }
                 }
                 watchFocusAchievements()

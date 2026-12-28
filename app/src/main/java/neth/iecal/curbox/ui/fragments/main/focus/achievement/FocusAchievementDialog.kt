@@ -61,7 +61,6 @@ import kotlinx.coroutines.withContext
 import neth.iecal.curbox.BuildConfig
 import neth.iecal.curbox.CrashLogger
 import neth.iecal.curbox.R
-import neth.iecal.curbox.utils.DonationPrompt
 import neth.iecal.curbox.databinding.DialogFocusAchievementBinding
 import neth.iecal.curbox.services.FocusBeatsService
 import neth.iecal.curbox.services.FocusBeatsStyle
@@ -279,7 +278,7 @@ class FocusAchievementDialog : DialogFragment() {
         if (activity?.isChangingConfigurations == true || !::achievement.isInitialized) return
         val context = context?.applicationContext ?: return
         FocusCardMaker.cardClosed(context, achievement.endMs, clearTimelapse = timelapseFrames != null)
-        activity?.let { DonationPrompt.maybeAskAfterFocus(it, achievement.focusMs) }
+        // 改版：专注结束后的捐赠提示已去掉。
     }
 
     private fun loadTimelapse(isFresh: Boolean) {

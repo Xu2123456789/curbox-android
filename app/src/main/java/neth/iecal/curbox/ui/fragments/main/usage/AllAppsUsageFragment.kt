@@ -75,7 +75,6 @@ import neth.iecal.curbox.utils.BlurFadeAnimator
 import neth.iecal.curbox.data.models.UsageRecapConfig
 import neth.iecal.curbox.ui.PermissionDisclosure
 import neth.iecal.curbox.utils.DataStoreManager
-import neth.iecal.curbox.utils.DonationPrompt
 import neth.iecal.curbox.utils.PermissionUtils
 import neth.iecal.curbox.utils.SystemPermission
 import neth.iecal.curbox.utils.TimeTools
@@ -247,13 +246,6 @@ class AllAppsUsageFragment : Fragment() {
             header.wellbeingImportCard.btnImportWellbeing.setOnClickListener { startWellbeingImport() }
             header.missedUsageCard.btnMissedUsageYes.setOnClickListener { startMissedUsageImport() }
             header.missedUsageCard.btnMissedUsageNo.setOnClickListener { viewModel.dismissMissedUsage() }
-            setupDonateCard()
-
-            footer.btnFooterDonate.setOnClickListener { DonationPrompt.give(requireActivity()) }
-            footer.textFooterDonate.isVisible = DonationPrompt.canGive
-            footer.btnFooterDonate.isVisible = DonationPrompt.canGive
-            footer.textFooterDonate.setText(DonationPrompt.giveText(R.string.usage_footer_donate, R.string.usage_footer_tip))
-            footer.btnFooterDonate.setText(DonationPrompt.giveText(R.string.btn_donate, R.string.btn_tip))
 
             observeViewModel(adapter)
             setupSmartGroupsButton()
@@ -475,41 +467,7 @@ class AllAppsUsageFragment : Fragment() {
         }
 
         private fun setupDonateCard() {
-            val card = DonationPrompt.pickCard(requireContext().applicationContext) ?: return
-            val donateCard = header.donateCard
-            bindDonateCard(card)
-            donateCard.btnDonateCardClose.setOnClickListener {
-                DonationPrompt.onCardDismissed(requireContext())
-                hideDonateCard()
-            }
-            if (BuildConfig.DEBUG) {
-                donateCard.btnDonateCardDebugNext.visibility = View.VISIBLE
-                donateCard.btnDonateCardDebugNext.setOnClickListener {
-                    bindDonateCard(DonationPrompt.debugCard(requireContext(), 1))
-                }
-            }
-            donateCard.root.alpha = 0f
-            donateCard.root.visibility = View.VISIBLE
-            donateCard.root.animate().alpha(1f).setDuration(250)
-        }
-
-        private fun bindDonateCard(card: DonationPrompt.Card) {
-            val donateCard = header.donateCard
-            donateCard.tvDonateCardTitle.text = card.title
-            donateCard.tvDonateCardBody.text = card.body
-            donateCard.btnDonateCardAction.setText(DonationPrompt.actionText(card.kind))
-            donateCard.btnDonateCardAction.setOnClickListener {
-                DonationPrompt.onCardAction(requireActivity(), card)
-                hideDonateCard()
-            }
-        }
-
-        private fun hideDonateCard() {
-            val root = _header?.donateCard?.root ?: return
-            root.animate().cancel()
-            root.animate().alpha(0f).setDuration(200).withEndAction {
-                _header?.donateCard?.root?.visibility = View.GONE
-            }
+            // 改版：使用情况页不再展示捐赠卡片（捐赠入口只保留在信息页底部「关于」里）。
         }
 
         private fun isFreshInstall(): Boolean {

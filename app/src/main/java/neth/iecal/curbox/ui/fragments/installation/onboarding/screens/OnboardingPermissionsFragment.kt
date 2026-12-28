@@ -158,6 +158,8 @@ class OnboardingPermissionsFragment : OnboardingPage() {
 
         binding.btnShowRestrictedTutorial.setOnClickListener { showRestrictedSettingsGuide() }
 
+        binding.btnOpenAutostart.setOnClickListener { openAutostartSettings() }
+
         binding.btnShizukuGrantAll.setOnClickListener {
             val context = requireContext()
             val grantAll = {
@@ -296,6 +298,38 @@ class OnboardingPermissionsFragment : OnboardingPage() {
         }
     }
 
+    /**
+     * 改版：小米/红米（MIUI、澎湃OS）清理后台或省电限制会关闭无障碍服务。
+     * 无障碍开启前在这里显示保活指引，并尽量直接跳到系统的自启动管理页。
+     */
+    private fun openAutostartSettings() {
+        val miuiIntent = Intent().setComponent(
+            android.content.ComponentName(
+                "com.miui.securitycenter",
+                "com.miui.permcenter.autostart.AutoStartManagementActivity"
+            )
+        )
+        try {
+            startActivity(miuiIntent)
+        } catch (e: Exception) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${requireContext().packageName}")
+                    )
+                )
+            } catch (e2: Exception) {
+                e2.printStackTrace()
+            }
+        }
+    }
+
+    private fun isXiaomiFamily(): Boolean {
+        val names = listOf(Build.MANUFACTURER, Build.BRAND).map { it.orEmpty().lowercase() }
+        return names.any { it.contains("xiaomi") || it.contains("redmi") || it.contains("poco") }
+    }
+
     private fun showRestrictedSettingsGuide() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.onboarding_non_session_title)
@@ -400,6 +434,7 @@ class OnboardingPermissionsFragment : OnboardingPage() {
 
         val showRestrictedWarning = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasBlocker && isNonSession
         binding.restrictedSettingsWarning.visibility = if (showRestrictedWarning) View.VISIBLE else View.GONE
+        binding.oemAutostartWarning.visibility = if (isXiaomiFamily() && !hasBlocker) View.VISIBLE else View.GONE
         
         if (neth.iecal.curbox.utils.PermissionUtils.isShizukuAvailable()) {
             binding.btnShizukuGrantAll.visibility = View.VISIBLE
