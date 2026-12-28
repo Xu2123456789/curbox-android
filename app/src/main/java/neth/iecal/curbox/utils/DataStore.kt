@@ -370,7 +370,25 @@ class DataStoreManager(private val context: Context) {
         }
 
     suspend fun updateManualFocusGroups(newGroup: List<ManualFocusGroup>){
-        settingsDataStore.updateData { it.copy(manualFocusGroups = newGroup) }
+        settingsDataStore.updateData { current ->
+            current.copy(manualFocusGroups = protectCycleLockedGroup(current, newGroup))
+        }
+    }
+
+    /**
+     * 周期锁（改版）：锁定阶段里被锁的专注组保持原样，删掉也会被补回，
+     * 防止通过删改专注组（删应用/删组）来绕过周期锁。放行窗口内不限制。
+     */
+    private fun protectCycleLockedGroup(
+        current: Settings,
+        proposed: List<ManualFocusGroup>
+    ): List<ManualFocusGroup> {
+        val cfg = current.activeCycleLock
+        val phase = CycleLockLogic.phaseAt(cfg, System.currentTimeMillis())
+        if (cfg == null || phase == null || !phase.isLocked) return proposed
+        val locked = current.manualFocusGroups.find { it.groupId == cfg.groupId } ?: return proposed
+        if (proposed.none { it.groupId == locked.groupId }) return proposed + locked
+        return proposed.map { if (it.groupId == locked.groupId) locked else it }
     }
 
     /** Edits the focus groups in one atomic step, so a racing session change is never lost. */
@@ -588,11 +606,22 @@ class DataStoreManager(private val context: Context) {
 
     /**
      * 周期锁（改版新增）：开始（或替换）周期锁。立即进入锁定阶段。
+     * 已有周期锁正在锁定阶段时拒绝重设（返回 false），避免借重设把倒计时归零；
+     * 同时清掉正在进行的普通手动专注会话，避免它在周期锁停止后“复活”。
      */
-    suspend fun startCycleLock(config: CycleLockConfig) {
+    suspend fun startCycleLock(config: CycleLockConfig): Boolean {
+        var started = false
         settingsDataStore.updateData { current ->
-            current.copy(activeCycleLock = config.copy(isActive = true))
+            val existingPhase = CycleLockLogic.phaseAt(current.activeCycleLock, System.currentTimeMillis())
+            if (existingPhase != null && existingPhase.isLocked) return@updateData current
+            started = true
+            current.copy(
+                activeCycleLock = config.copy(isActive = true),
+                activeManualFocusGroupId = Pair(null, 0L),
+                activePomodoroState = PomodoroState()
+            )
         }
+        return started
     }
 
     /**

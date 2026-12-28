@@ -127,7 +127,9 @@ class QuickActionActivity : AppCompatActivity() {
                 return@launch
             }
             val group = focusViewModel.lastUsedGroup(settings.manualFocusGroups)
-            if (settings.activeManualFocusGroupId.first != null || group == null) {
+            if (settings.activeManualFocusGroupId.first != null ||
+                settings.activeCycleLock?.isActive == true || group == null
+            ) {
                 openCurbox(FocusFragment.FRAGMENT_ID)
                 return@launch
             }

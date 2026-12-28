@@ -1993,6 +1993,7 @@
 
 
 
+
     <!-- 周期锁（改版新增） -->
     <string name="cycle_lock_button">周期锁</string>
     <string name="cycle_lock_button_locked">周期锁 · 锁定中 剩 %1$s</string>
@@ -2009,6 +2010,8 @@
     <string name="cycle_lock_error_hours">1–8760 小时</string>
     <string name="cycle_lock_start">开始周期锁</string>
     <string name="cycle_lock_started">周期锁已开始：锁定 %1$d 天</string>
+    <string name="cycle_lock_start_blocked">已有周期锁正在锁定中，只能在放行窗口内重设。</string>
+    <string name="nfc_focus_cycle_lock">周期锁运行中，请先在放行窗口内停止周期锁。</string>
     <string name="cycle_lock_close">关闭</string>
     <string name="cycle_lock_stop">停止周期锁</string>
     <string name="cycle_lock_stop_title">停止周期锁？</string>

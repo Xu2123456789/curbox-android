@@ -2367,6 +2367,7 @@
 
 
 
+
     <!-- 周期锁（改版新增） -->
     <string name="cycle_lock_button">Cycle lock</string>
     <string name="cycle_lock_button_locked">Cycle lock · locked, %1$s left</string>
@@ -2383,6 +2384,8 @@
     <string name="cycle_lock_error_hours">1–8760 hours</string>
     <string name="cycle_lock_start">Start cycle lock</string>
     <string name="cycle_lock_started">Cycle lock started: locked for %1$d days</string>
+    <string name="cycle_lock_start_blocked">A cycle lock is already locking. You can only reset it while it is open.</string>
+    <string name="nfc_focus_cycle_lock">Cycle lock is running. Stop it during an open window first.</string>
     <string name="cycle_lock_close">Close</string>
     <string name="cycle_lock_stop">Stop cycle lock</string>
     <string name="cycle_lock_stop_title">Stop cycle lock?</string>

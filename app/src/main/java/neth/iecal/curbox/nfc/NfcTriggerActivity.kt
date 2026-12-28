@@ -86,6 +86,7 @@ class NfcTriggerActivity : Activity() {
         NfcFocusHandler.Result.Stopped -> getString(R.string.nfc_focus_stopped)
         NfcFocusHandler.Result.NoGroup -> getString(R.string.nfc_focus_no_group)
         NfcFocusHandler.Result.NotExitable -> getString(R.string.nfc_focus_not_exitable)
+        NfcFocusHandler.Result.CycleLockActive -> getString(R.string.nfc_focus_cycle_lock)
         NfcFocusHandler.Result.Invalid -> getString(R.string.nfc_tag_unrecognized)
         NfcFocusHandler.Result.Debounced -> null
     }

@@ -39,6 +39,7 @@ object NfcFocusHandler {
         object Stopped : Result()
         object NoGroup : Result()
         object NotExitable : Result()
+        object CycleLockActive : Result()
         object Invalid : Result()
         object Debounced : Result()
     }
@@ -130,6 +131,8 @@ object NfcFocusHandler {
         groupId: String?,
         minutes: Int?
     ): Result {
+        // 周期锁（改版）：运行期间不允许通过 NFC 开始或结束手动专注。
+        if (settings.activeCycleLock?.isActive == true) return Result.CycleLockActive
         if (isNonExitableActive(settings)) return Result.NotExitable
 
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -181,6 +184,8 @@ object NfcFocusHandler {
         dataStore: DataStoreManager,
         settings: neth.iecal.curbox.data.models.Settings
     ): Result {
+        // 周期锁（改版）：运行期间不允许通过 NFC 结束手动专注。
+        if (settings.activeCycleLock?.isActive == true) return Result.CycleLockActive
         if (isNonExitableActive(settings)) return Result.NotExitable
 
         val statsDao = AppDatabase.getInstance(context).focusStatsDao()

@@ -7,6 +7,8 @@ import neth.iecal.curbox.data.models.hasWebsites
 
 internal object ApiRestrictionPolicy {
     fun canReplaceFocus(settings: Settings, nowMs: Long): Boolean {
+        // 周期锁（改版）：运行期间不允许通过手动专注的接口开始/结束/替换会话。
+        if (settings.activeCycleLock?.isActive == true) return false
         val (groupId, endTime) = settings.activeManualFocusGroupId
         return groupId == null || endTime <= nowMs ||
             settings.manualFocusGroups.firstOrNull { it.groupId == groupId }?.exitable == true

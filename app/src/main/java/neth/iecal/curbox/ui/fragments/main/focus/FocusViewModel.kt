@@ -362,15 +362,26 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** 周期锁（改版新增）：开始新的周期锁，立即进入锁定阶段。下次打开弹窗时沏用上次填的值。 */
-    fun startCycleLock(config: CycleLockConfig) {
+    /**
+     * 周期锁（改版新增）：开始周期锁。已在锁定阶段时拒绝重设（结果通过 [onResult] 回调）；
+     * 开始时会结束正在进行的普通专注统计会话，避免残留。
+     */
+    fun startCycleLock(config: CycleLockConfig, onResult: ((Boolean) -> Unit)? = null) {
         viewModelScope.launch {
-            prefs.edit()
-                .putInt("cycleLockDays", (config.lockMillis / CycleLockLogic.DAY_MS).toInt())
-                .putInt("cycleLockWindowHours", (config.windowMillis / CycleLockLogic.HOUR_MS).toInt())
-                .putString("lastFocusGroupId", config.groupId)
-                .apply()
-            dataStoreManager.startCycleLock(config)
-            requestFocusBlockerRefresh()
+            val started = dataStoreManager.startCycleLock(config)
+            if (started) {
+                prefs.edit()
+                    .putInt("cycleLockDays", (config.lockMillis / CycleLockLogic.DAY_MS).toInt())
+                    .putInt("cycleLockWindowHours", (config.windowMillis / CycleLockLogic.HOUR_MS).toInt())
+                    .putString("lastFocusGroupId", config.groupId)
+                    .apply()
+                val now = System.currentTimeMillis()
+                for (session in statsDao.getRunningSessions()) {
+                    statsDao.update(session.stoppedAt(now))
+                }
+                requestFocusBlockerRefresh()
+            }
+            onResult?.invoke(started)
         }
     }
 

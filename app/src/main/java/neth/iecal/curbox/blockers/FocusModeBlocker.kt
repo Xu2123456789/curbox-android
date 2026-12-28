@@ -29,6 +29,7 @@ import neth.iecal.curbox.data.db.AppDatabase
 import neth.iecal.curbox.data.db.BlockEventEntity
 import neth.iecal.curbox.data.db.FocusStatsEntity
 import neth.iecal.curbox.data.models.AppBlockerWarningScreenConfig
+import neth.iecal.curbox.data.models.CycleLockConfig
 import neth.iecal.curbox.data.models.CycleLockLogic
 import neth.iecal.curbox.data.models.FocusBlockMode
 import neth.iecal.curbox.data.models.ManualFocusGroup
@@ -64,6 +65,11 @@ class FocusModeBlocker : BaseBlocker() {
     }
 
     @Volatile private var focusModeData: ManualFocusModeData? = null
+    /** 改版：当前生效的周期锁配置（用于放行窗口期间对倒计时缺失/延迟的兜底评估）。 */
+    @Volatile private var cycleLockConfig: CycleLockConfig? = null
+    /** 改版：当前周期锁使用的（已并入必要系统包的）专注组，兜底评估时可立即恢复拦截。 */
+    @Volatile private var cycleLockGroup: ManualFocusGroup? = null
+    @Volatile private var lastCycleFallbackCheckMs = 0L
     private var lastPackage = ""
     private var lastBlockTime = 0L
     private var lastWebsiteCheckTime = 0L
@@ -241,7 +247,29 @@ class FocusModeBlocker : BaseBlocker() {
         if (packageName == service.packageName) return
         if (!service.isDelayOver(1000)) return
 
-        val currentFocusModeData = focusModeData ?: return
+        var currentFocusModeData = focusModeData
+        if (currentFocusModeData == null) {
+            // 周期锁（改版）：放行窗口期间 focusModeData 为空。这里按墙上时钟做兜底：
+            // 若放行窗口的倒计时没能把状态切回锁定（进程被杀、定时被延迟、系统时间跳变等），
+            // 就在用户打开 App 的这一刻恢复锁定状态，并在本次事件里立即完成拦截。
+            val cycleConfig = cycleLockConfig
+            val lockedGroup = cycleLockGroup
+            if (cycleConfig == null || lockedGroup == null) return
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastCycleFallbackCheckMs >= 500L) {
+                lastCycleFallbackCheckMs = nowMs
+                val phase = CycleLockLogic.phaseAt(cycleConfig, nowMs)
+                if (phase != null && phase.isLocked) {
+                    // 先用内存里的配置恢复锁定数据，让下面的拦截逻辑立即生效；
+                    // 挂起列表、倒计时通知等由异步的 applySettings 重新对齐。
+                    focusKeywordsPatterns = keywordBlocker.compileKeywords(lockedGroup.keywords)
+                    currentFocusModeData = ManualFocusModeData(lockedGroup, phase.phaseEnd, isCycleLock = true)
+                    focusModeData = currentFocusModeData
+                    requestCycleTransition()
+                }
+            }
+            if (currentFocusModeData == null) return
+        }
         if (currentFocusModeData.endTimeInMillis <= System.currentTimeMillis()) {
             if (currentFocusModeData.isCycleLock) {
                 focusModeData = null
@@ -295,7 +323,14 @@ class FocusModeBlocker : BaseBlocker() {
      */
     fun onSuspendedAppOpened(packageName: String): Boolean {
         val currentFocusModeData = focusModeData ?: return false
-        if (currentFocusModeData.endTimeInMillis <= System.currentTimeMillis()) return false
+        if (currentFocusModeData.endTimeInMillis <= System.currentTimeMillis()) {
+            // 周期锁的锁定阶段已到点结束：清掉过期数据并触发阶段重算（进入放行窗口）。
+            if (currentFocusModeData.isCycleLock) {
+                focusModeData = null
+                requestCycleTransition()
+            }
+            return false
+        }
         if (!isAppBlocked(currentFocusModeData.focusGroupData, packageName)) return false
         lastPackage = ""
         service.pressHome()
@@ -399,8 +434,11 @@ class FocusModeBlocker : BaseBlocker() {
         val cycleConfig = settings.activeCycleLock
         val cyclePhase = CycleLockLogic.phaseAt(cycleConfig, now)
         val cycleGroup = cycleConfig?.let { cfg -> settings.manualFocusGroups.find { it.groupId == cfg.groupId } }
-        if (cyclePhase != null && cycleGroup != null) {
-            val effectiveCycleGroup = withEssentialPackages(cycleGroup)
+        val activeCycleGroup = if (cyclePhase != null && cycleGroup != null) withEssentialPackages(cycleGroup) else null
+        cycleLockConfig = if (activeCycleGroup != null) cycleConfig else null
+        cycleLockGroup = activeCycleGroup
+        if (cyclePhase != null && activeCycleGroup != null) {
+            val effectiveCycleGroup = activeCycleGroup
             focusModeData = if (cyclePhase.isLocked) {
                 ManualFocusModeData(effectiveCycleGroup, cyclePhase.phaseEnd, isCycleLock = true)
             } else {

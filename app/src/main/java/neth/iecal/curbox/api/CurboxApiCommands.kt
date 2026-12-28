@@ -14,6 +14,7 @@ import neth.iecal.curbox.blockers.uihider.UiHider
 import neth.iecal.curbox.data.db.AppDatabase
 import neth.iecal.curbox.data.db.FocusStatsEntity
 import neth.iecal.curbox.data.models.FocusBlockMode
+import neth.iecal.curbox.data.models.CycleLockLogic
 import neth.iecal.curbox.data.models.ManualFocusGroup
 import neth.iecal.curbox.data.models.PomodoroPhase
 import neth.iecal.curbox.data.models.PomodoroState
@@ -251,6 +252,7 @@ object CurboxApiCommands {
             require(settings.manualFocusGroups.any { it.groupId == groupId }) { "Unknown focus group: $groupId" }
             val (activeId, endTime) = settings.activeManualFocusGroupId
             require(activeId != groupId || endTime <= System.currentTimeMillis()) { "The focus group is in use" }
+            require(!cycleLockHoldsGroup(settings, groupId)) { "The focus group is locked by a cycle lock" }
             settings.manualFocusGroups.filterNot { it.groupId == groupId }
         }
         broadcast(context, FocusModeBlocker.INTENT_ACTION_REFRESH_FOCUS_MODE)
@@ -258,8 +260,16 @@ object CurboxApiCommands {
 
     private fun inLockedSession(settings: Settings, groupId: String): Boolean {
         val (activeId, endTime) = settings.activeManualFocusGroupId
-        return activeId == groupId && endTime > System.currentTimeMillis() &&
+        val manualLocked = activeId == groupId && endTime > System.currentTimeMillis() &&
             settings.manualFocusGroups.firstOrNull { it.groupId == groupId }?.exitable == false
+        return manualLocked || cycleLockHoldsGroup(settings, groupId)
+    }
+
+    /** 周期锁（改版）：该组正被周期锁的锁定阶段使用。 */
+    private fun cycleLockHoldsGroup(settings: Settings, groupId: String): Boolean {
+        val cycle = settings.activeCycleLock ?: return false
+        return cycle.groupId == groupId &&
+            CycleLockLogic.phaseAt(cycle, System.currentTimeMillis())?.isLocked == true
     }
 
     /** Version 7 Pomodoro fields for FOCUS_ACTIVE and STATUS. */

@@ -556,14 +556,18 @@ class FocusFragment : Fragment() {
     }
 
     private fun confirmStopCycleLock() {
+        // 回调可能在页面销毁后才回来，用 applicationContext 弹 Toast，避免 requireContext 抛异常。
+        val appCtx = requireContext().applicationContext
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.cycle_lock_stop_title)
             .setMessage(R.string.cycle_lock_stop_message)
             .setPositiveButton(R.string.cycle_lock_stop) { _, _ ->
                 viewModel.stopCycleLock { stopped ->
                     Toast.makeText(
-                        requireContext(),
-                        if (stopped) R.string.cycle_lock_stopped else R.string.cycle_lock_stop_locked_only,
+                        appCtx,
+                        appCtx.getString(
+                            if (stopped) R.string.cycle_lock_stopped else R.string.cycle_lock_stop_locked_only
+                        ),
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -658,13 +662,17 @@ class FocusFragment : Fragment() {
                     windowMillis = hours * CycleLockLogic.HOUR_MS,
                     anchorAt = System.currentTimeMillis()
                 )
-                viewModel.startCycleLock(config)
+                val appCtx = ctx.applicationContext
+                val chosenDays = days
+                viewModel.startCycleLock(config) { started ->
+                    val message = if (started) {
+                        appCtx.getString(R.string.cycle_lock_started, chosenDays)
+                    } else {
+                        appCtx.getString(R.string.cycle_lock_start_blocked)
+                    }
+                    Toast.makeText(appCtx, message, Toast.LENGTH_LONG).show()
+                }
                 dialog.dismiss()
-                Toast.makeText(
-                    requireContext(),
-                    getString(R.string.cycle_lock_started, days),
-                    Toast.LENGTH_LONG
-                ).show()
             }
         }
         dialog.show()
