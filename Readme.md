@@ -32,6 +32,10 @@
 
 Curbox helps you take back your time. It blocks apps, websites, reels and shorts, shows you where your hours go, and makes giving in a lot harder. Everything stays on your phone.
 
+## Cycle Lock (this fork)
+
+This fork adds a **Cycle Lock** to Curbox: pick the apps to lock, then they are blocked for a number of days and unlocked for a number of hours, repeating automatically. You configure it from the Focus screen, and locking periods are recorded like regular focus sessions (they count toward your statistics and achievements). The feature is fully on-device and builds on Curbox's existing theme, notification, and backup systems.
+
 ## Why Curbox
 
 - **Fully offline.** Curbox never connects to the internet. No servers, no account, nothing to leak.
