@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="focus_mode">专注模式</string>
+    <!-- 改版（测试版）：周期锁/专注拦截页改用无障碍悬浮窗显示，避免后台启动 Activity 被系统拦截。 -->
+    <string name="focus_block_overlay_title">该应用现在处于锁定中</string>
+    <string name="focus_block_overlay_body">专注或周期锁结束前，被锁定的应用暂时无法使用。</string>
     <string name="add">添加</string>
     <string name="save">保存</string>
     <string name="write_down_a_keyword">输入一个关键词</string>

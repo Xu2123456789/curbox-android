@@ -39,7 +39,9 @@ import neth.iecal.curbox.data.models.Settings
 import neth.iecal.curbox.hardcoded.URL_BAR_ID_LIST
 import neth.iecal.curbox.services.AppBlockerService
 import neth.iecal.curbox.services.BaseBlockingService
+import neth.iecal.curbox.ui.activity.UrgeSurfActivity
 import neth.iecal.curbox.ui.activity.WarningActivity
+import neth.iecal.curbox.ui.overlay.FocusBlockOverlayManager
 import neth.iecal.curbox.utils.AntiUninstallBridge
 import neth.iecal.curbox.utils.AppSuspendHelper
 import neth.iecal.curbox.utils.CompiledKeywords
@@ -81,6 +83,9 @@ class FocusModeBlocker : BaseBlocker() {
     private val cycleForegroundRecheck = Runnable { checkCycleLockForeground() }
     private lateinit var service: AppBlockerService
     private lateinit var notificationManager: TimerNotification
+    // 改版（测试版）：拦截页改用无障碍悬浮窗显示（不依赖后台 startActivity）。
+    private val focusOverlay by lazy { FocusBlockOverlayManager(service) }
+    @Volatile private var urgeSurfButtonEnabled = false
     private lateinit var soundPlayer: FocusModeSoundPlayer
     private lateinit var crashLogger: CrashLogger
     private val keywordBlocker = KeywordBlocker()
@@ -119,6 +124,7 @@ class FocusModeBlocker : BaseBlocker() {
 
     private fun turnOffFocusMode(groupId: String, expectedEndTimeInMillis: Long) {
         focusModeData = null
+        hideFocusBlockOverlay()
         blockerScope.launchSafely {
             val settings = service.dataStoreManager.settings.first()
             if (settings.activeManualFocusGroupId != Pair(groupId, expectedEndTimeInMillis)) {
@@ -325,12 +331,86 @@ class FocusModeBlocker : BaseBlocker() {
         }
     }
 
-    /** 改版：把被锁 App 请回桌面并弹拦截页。 */
+    /** 改版（测试版）：把被锁 App 请回桌面，并用无障碍悬浮窗展示拦截页（失败时回退到 WarningActivity）。 */
     private fun blockAppNow(packageName: String) {
         lastBlockActionMs = SystemClock.uptimeMillis()
         service.pressHome()
-        showBlockedScreen(packageName, isPressHome = true)
+        showFocusBlockOverlay(packageName)
         Log.d("focus mode", "home pressed $packageName")
+    }
+
+    /** 改版（测试版）：优先用无障碍悬浮窗显示拦截页；显示失败时回退到原来的 WarningActivity。 */
+    private fun showFocusBlockOverlay(packageName: String) {
+        warningHandler.removeCallbacksAndMessages(null)
+        warningHandler.post {
+            try {
+                service.blockLog.record(
+                    BlockEventEntity.SOURCE_FOCUS,
+                    packageName,
+                    focusModeData?.focusGroupData?.groupName.orEmpty()
+                )
+                val shown = focusOverlay.show(
+                    showStruggling = urgeSurfButtonEnabled,
+                    onDismiss = { /* 已回桌面，直接收起拦截页即可 */ },
+                    onStruggle = {
+                        try {
+                            service.startActivity(
+                                Intent(Intent.ACTION_MAIN)
+                                    .addCategory(Intent.CATEGORY_HOME)
+                                    .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                            service.startActivity(
+                                Intent(service, UrgeSurfActivity::class.java)
+                                    .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    .putExtra(UrgeSurfActivity.EXTRA_PACKAGE_NAME, "")
+                            )
+                        } catch (e: Exception) {
+                            crashLogger.logNonFatalError(e)
+                        }
+                    }
+                )
+                if (!shown) {
+                    Log.e("FocusBlockOverlay", "overlay unavailable, falling back to WarningActivity")
+                    launchWarningActivity(packageName, isPressHome = true)
+                }
+            } catch (t: Throwable) {
+                crashLogger.logNonFatalError(Exception(t))
+            }
+        }
+    }
+
+    private fun hideFocusBlockOverlay() {
+        if (!::service.isInitialized) return
+        try {
+            // applySettings 跑在 IO 线程，弹/收悬浮窗统一放到主线程执行。
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                focusOverlay.hide()
+            } else {
+                warningHandler.post {
+                    try {
+                        focusOverlay.hide()
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e("FocusBlockOverlay", "failed to hide focus block overlay", t)
+        }
+    }
+
+    private fun launchWarningActivity(packageName: String, isPressHome: Boolean) {
+        try {
+            val intent = Intent(service, WarningActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+                putExtra("mode", Constants.WARNING_SCREEN_MODE_FOCUS_MODE)
+                putExtra("is_press_home", isPressHome)
+                putExtra("warning_config", Gson().toJson(FOCUS_WARNING_CONFIG))
+            }
+            service.startActivity(intent)
+        } catch (e: Exception) {
+            crashLogger.logNonFatalError(e)
+        }
     }
 
     /** 改版：服务启动或周期锁刚开启时设置可能还没读到内存，这里补一次异步加载。 */
@@ -394,18 +474,7 @@ class FocusModeBlocker : BaseBlocker() {
         )
         warningHandler.removeCallbacksAndMessages(null)
         warningHandler.postDelayed({
-            try {
-                val intent = Intent(service, WarningActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or
-                        Intent.FLAG_ACTIVITY_NO_ANIMATION
-                    putExtra("mode", Constants.WARNING_SCREEN_MODE_FOCUS_MODE)
-                    putExtra("is_press_home", isPressHome)
-                    putExtra("warning_config", Gson().toJson(FOCUS_WARNING_CONFIG))
-                }
-                service.startActivity(intent)
-            } catch (e: Exception) {
-                crashLogger.logNonFatalError(e)
-            }
+            launchWarningActivity(packageName, isPressHome)
         }, 100)
     }
 
@@ -476,6 +545,7 @@ class FocusModeBlocker : BaseBlocker() {
      */
     private suspend fun applySettings(settings: Settings) {
         val now = System.currentTimeMillis()
+        urgeSurfButtonEnabled = settings.urgeSurfConfig.isButtonEnabled
 
         // 周期锁（改版新增）：锁定阶段拦 App、放行阶段不拦；每个阶段结束靠倒计时通知回调重新评估。
         // 周期锁激活期间优先于普通手动专注；找不到专注组则视为失效，回落到原有逻辑。
@@ -491,6 +561,10 @@ class FocusModeBlocker : BaseBlocker() {
                 ManualFocusModeData(effectiveCycleGroup, cyclePhase.phaseEnd, isCycleLock = true)
             } else {
                 null
+            }
+            if (!cyclePhase.isLocked) {
+                // 进入放行窗口：收起仍停留的拦截悬浮窗。
+                hideFocusBlockOverlay()
             }
             if (cyclePhase.isLocked) {
                 focusKeywordsPatterns = keywordBlocker.compileKeywords(effectiveCycleGroup.keywords)
@@ -581,9 +655,13 @@ class FocusModeBlocker : BaseBlocker() {
         }
 
         updateSuspendedPackages(service)
+        if (focusModeData == null) {
+            hideFocusBlockOverlay()
+        }
     }
 
     fun onDestroy() {
+        hideFocusBlockOverlay()
         warningHandler.removeCallbacksAndMessages(null)
         settingsJob?.cancel()
         phaseTransitionJob?.cancel()
