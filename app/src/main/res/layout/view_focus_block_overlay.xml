@@ -80,6 +80,19 @@
                         android:layout_width="match_parent"
                         android:layout_height="20dp" />
 
+                    <!-- 与原版拦截页一致：连续解锁自动提议帮助时，实心的“我现在很难熬”显示在
+                         “好的”上方，并把“好的”弱化为次要容器色（对应 WarningActivity 的
+                         btn_struggling_main + softenCancelButton）。 -->
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_focus_block_struggle_main"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="8dp"
+                        android:layout_marginTop="4dp"
+                        android:minHeight="56dp"
+                        android:text="@string/urge_surf_struggling"
+                        android:visibility="gone" />
+
                     <!-- 与原版拦截页一致：主操作是实心按钮，辅助的“我现在很难熬”是其下的 TextButton。
                          显式写 MaterialButton：无障碍服务不是 Activity，LayoutInflater 没有安装
                          Material 的视图替换工厂，写 Button 会被系统按旧式 Button 解析（方角、灰底）。 -->

@@ -11,9 +11,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.CountDownTimer
-import android.os.VibrationEffect
 import android.os.Vibrator
-import android.os.VibratorManager
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -51,7 +49,6 @@ import neth.iecal.curbox.utils.DataStoreManager
 import neth.iecal.curbox.utils.FocusGoalProgress
 import neth.iecal.curbox.utils.TimeTools
 import java.util.Calendar
-import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -61,8 +58,9 @@ import androidx.core.content.edit
 import androidx.core.view.children
 import androidx.core.view.isVisible
 import com.google.android.material.color.MaterialColors
-import neth.iecal.curbox.data.models.UrgeSurfConfig
 import neth.iecal.curbox.data.models.unlockTimeSource
+import neth.iecal.curbox.ui.warning.UrgeSurfOffer
+import neth.iecal.curbox.ui.warning.WarningScreenLinks
 
 /**
  * The card shown over a blocked app. The user waits, does every unlock task one after another, picks
@@ -440,8 +438,7 @@ class WarningActivity : AppCompatActivity() {
     }
 
     /** Unlocks in a row without the user backing out. Strong cravings show up as long streaks. */
-    private fun unlockStreak(): Int =
-        getSharedPreferences(URGE_SURF_PREFS, Context.MODE_PRIVATE).getInt(KEY_UNLOCK_STREAK, 0)
+    private fun unlockStreak(): Int = WarningScreenLinks.unlockStreak(this)
 
     private fun recordUnlock() {
         getSharedPreferences(URGE_SURF_PREFS, Context.MODE_PRIVATE).edit {
@@ -449,12 +446,7 @@ class WarningActivity : AppCompatActivity() {
         }
     }
 
-    private fun resetUnlockStreak() {
-        getSharedPreferences(URGE_SURF_PREFS, Context.MODE_PRIVATE).edit {
-            putInt(KEY_UNLOCK_STREAK, 0)
-            putInt(KEY_RECENT_UNLOCKS, 0)
-        }
-    }
+    private fun resetUnlockStreak() = WarningScreenLinks.resetUnlockStreak(this)
 
     /** Like the streak, but time away from blocked apps also clears it. */
     private fun recentUnlocks(): Int {
@@ -481,23 +473,11 @@ class WarningActivity : AppCompatActivity() {
     private fun setupUrgeSurf(mode: Int) {
         val startUrgeSurf = View.OnClickListener {
             resetUnlockStreak()
-            val blockedPackage = if (mode == Constants.WARNING_SCREEN_MODE_APP_BLOCKER) {
-                intent.getStringExtra("launch_package") ?: ""
-            } else {
-                ""
-            }
+            val blockedPackage = intent.getStringExtra("launch_package") ?: ""
             try {
                 // Leave the blocked app first so it is not waiting behind the exercise.
-                startActivity(
-                    Intent(Intent.ACTION_MAIN)
-                        .addCategory(Intent.CATEGORY_HOME)
-                        .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-                startActivity(
-                    Intent(this, UrgeSurfActivity::class.java)
-                        .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        .putExtra(UrgeSurfActivity.EXTRA_PACKAGE_NAME, blockedPackage)
-                )
+                startActivity(WarningScreenLinks.homeIntent())
+                startActivity(WarningScreenLinks.urgeSurfIntent(this, mode, blockedPackage))
             } catch (e: Exception) {
                 CrashLogger(applicationContext).logNonFatalError(e)
             }
@@ -510,11 +490,10 @@ class WarningActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val config = DataStoreManager(applicationContext).settings.first().urgeSurfConfig
-                val isRepeated = config.isAutoOfferEnabled &&
-                    unlockStreak() >= UrgeSurfConfig.AUTO_OFFER_UNLOCK_COUNT
-                if (!config.isButtonEnabled && !isRepeated) return@launch
+                val offer = WarningScreenLinks.urgeSurfOffer(config, unlockStreak())
+                if (offer == UrgeSurfOffer.HIDDEN) return@launch
                 animateLayoutChange()
-                if (isRepeated) {
+                if (offer == UrgeSurfOffer.MAIN_BUTTON) {
                     binding.btnStrugglingMain.visibility = View.VISIBLE
                     softenCancelButton()
                 } else {
@@ -857,55 +836,12 @@ class WarningActivity : AppCompatActivity() {
         }
     }
 
-    private fun sendWarningScreenVisibility(isVisible: Boolean) {
-        sendBroadcast(
-            Intent(AppBlocker.INTENT_ACTION_WARNING_SCREEN_VISIBILITY)
-                .setPackage(packageName)
-                .putExtra(AppBlocker.EXTRA_WARNING_SCREEN_VISIBLE, isVisible)
-        )
-    }
+    private fun sendWarningScreenVisibility(isVisible: Boolean) =
+        WarningScreenLinks.sendWarningScreenVisibility(this, isVisible)
 
     // Jagged rhythm prevents habituation and breaks the habit loop.
     private fun triggerRandomizedVibration(durationMillis: Long) {
-        vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vibratorManager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-            vibratorManager.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-        }
-
-        vibrator?.let { currentVibrator ->
-            if (currentVibrator.hasVibrator()) {
-                val patternList = mutableListOf<Long>()
-                patternList.add(0L)
-
-                var elapsedTime = 0L
-
-                while (elapsedTime < durationMillis) {
-                    val vibrateDuration = Random.nextLong(40, 250)
-                    val pauseDuration = Random.nextLong(40, 150)
-
-                    if (elapsedTime + vibrateDuration >= durationMillis) {
-                        patternList.add(durationMillis - elapsedTime)
-                        break
-                    }
-                    patternList.add(vibrateDuration)
-                    elapsedTime += vibrateDuration
-
-                    if (elapsedTime + pauseDuration >= durationMillis) {
-                        patternList.add(durationMillis - elapsedTime)
-                        break
-                    }
-                    patternList.add(pauseDuration)
-                    elapsedTime += pauseDuration
-                }
-
-                val jaggedPattern = patternList.toLongArray()
-
-                currentVibrator.vibrate(VibrationEffect.createWaveform(jaggedPattern, -1))
-            }
-        }
+        vibrator = WarningScreenLinks.startJaggedVibration(this, durationMillis)
     }
 
     companion object {

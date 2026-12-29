@@ -36,12 +36,13 @@ import neth.iecal.curbox.data.models.FocusBlockMode
 import neth.iecal.curbox.data.models.ManualFocusGroup
 import neth.iecal.curbox.data.models.PomodoroPhase
 import neth.iecal.curbox.data.models.Settings
+import neth.iecal.curbox.data.models.UrgeSurfConfig
 import neth.iecal.curbox.hardcoded.URL_BAR_ID_LIST
 import neth.iecal.curbox.services.AppBlockerService
 import neth.iecal.curbox.services.BaseBlockingService
-import neth.iecal.curbox.ui.activity.UrgeSurfActivity
 import neth.iecal.curbox.ui.activity.WarningActivity
 import neth.iecal.curbox.ui.overlay.FocusBlockOverlayManager
+import neth.iecal.curbox.ui.warning.WarningScreenLinks
 import neth.iecal.curbox.utils.AntiUninstallBridge
 import neth.iecal.curbox.utils.AppSuspendHelper
 import neth.iecal.curbox.utils.CompiledKeywords
@@ -85,7 +86,12 @@ class FocusModeBlocker : BaseBlocker() {
     private lateinit var notificationManager: TimerNotification
     // 改版（测试版）：拦截页改用无障碍悬浮窗显示（不依赖后台 startActivity）。
     private val focusOverlay by lazy { FocusBlockOverlayManager(service) }
-    @Volatile private var urgeSurfButtonEnabled = false
+    private fun focusWarningConfig(): AppBlockerWarningScreenConfig =
+        FOCUS_WARNING_CONFIG.copy(
+            message = listOf(service.getString(R.string.focus_block_overlay_title))
+        )
+
+    @Volatile private var urgeSurfConfig = UrgeSurfConfig()
     private lateinit var soundPlayer: FocusModeSoundPlayer
     private lateinit var crashLogger: CrashLogger
     private val keywordBlocker = KeywordBlocker()
@@ -364,29 +370,28 @@ class FocusModeBlocker : BaseBlocker() {
                     focusModeData?.focusGroupData?.groupName.orEmpty()
                 )
                 val shown = focusOverlay.show(
-                    showStruggling = urgeSurfButtonEnabled,
+                    config = focusWarningConfig(),
+                    urgeSurfConfig = urgeSurfConfig,
                     onDismiss = {
                         // 正常路径此时已在桌面；万一 HOME 没生效且前台仍是被锁 App，
                         // 延迟确认后重新拦截，防止点“好的”变成放行入口。
                         overlayHandler.postDelayed({ reblockIfLockedAppStillForeground() }, 250L)
                     },
                     onStruggle = {
-                        // 改版（v15）：先启动目标页面、成功后再收起悬浮窗（悬浮窗可见时
-                        // 无障碍服务更容易被系统允许后台启动 Activity；失败则保留拦截页）。
+                        // 改版（v15）：与 WarningActivity 一样先离开被锁 App，再启动破戒冲浪；
+                        // 先启动目标页面、成功后再收起悬浮窗（失败则保留拦截页）。
                         try {
-                            service.startActivity(
-                                Intent(Intent.ACTION_MAIN)
-                                    .addCategory(Intent.CATEGORY_HOME)
-                                    .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
+                            service.startActivity(WarningScreenLinks.homeIntent())
                         } catch (e: Exception) {
                             crashLogger.logNonFatalError(e)
                         }
                         try {
                             service.startActivity(
-                                Intent(service, UrgeSurfActivity::class.java)
-                                    .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    .putExtra(UrgeSurfActivity.EXTRA_PACKAGE_NAME, "")
+                                WarningScreenLinks.urgeSurfIntent(
+                                    service,
+                                    Constants.WARNING_SCREEN_MODE_FOCUS_MODE,
+                                    packageName
+                                )
                             )
                             hideFocusBlockOverlay()
                         } catch (e: Exception) {
@@ -438,7 +443,7 @@ class FocusModeBlocker : BaseBlocker() {
                     Intent.FLAG_ACTIVITY_NO_ANIMATION
                 putExtra("mode", Constants.WARNING_SCREEN_MODE_FOCUS_MODE)
                 putExtra("is_press_home", isPressHome)
-                putExtra("warning_config", Gson().toJson(FOCUS_WARNING_CONFIG))
+                putExtra("warning_config", Gson().toJson(focusWarningConfig()))
             }
             service.startActivity(intent)
         } catch (e: Exception) {
@@ -584,7 +589,7 @@ class FocusModeBlocker : BaseBlocker() {
      */
     private suspend fun applySettings(settings: Settings) {
         val now = System.currentTimeMillis()
-        urgeSurfButtonEnabled = settings.urgeSurfConfig.isButtonEnabled
+        urgeSurfConfig = settings.urgeSurfConfig
 
         // 周期锁（改版新增）：锁定阶段拦 App、放行阶段不拦；每个阶段结束靠倒计时通知回调重新评估。
         // 周期锁激活期间优先于普通手动专注；找不到专注组则视为失效，回落到原有逻辑。
