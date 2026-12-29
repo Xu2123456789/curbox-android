@@ -78,8 +78,8 @@ android {
         applicationId = "neth.iecal.curbox"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "17"
+        versionCode = 18
+        versionName = "18"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("string", "app_name", "Curbox")
         // Changelogs are named by this code in every flavor, even where the flavor's own code differs.

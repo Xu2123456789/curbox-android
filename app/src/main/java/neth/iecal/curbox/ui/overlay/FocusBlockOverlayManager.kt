@@ -32,20 +32,21 @@ import neth.iecal.curbox.utils.AppThemes
  * 联动：文案、振动/亮度、破戒冲浪按钮（开关 + 连续解锁自动提议 + 连击重置）、警告屏可见性
  * 广播都与 WarningActivity 共用 [WarningScreenLinks]，跟随原代码的设置与状态，而不是单独一套。
  */
-class FocusBlockOverlayManager(context: Context) {
+class FocusBlockOverlayManager(private val ownerContext: Context) {
 
-    private val appContext = context.applicationContext
+    private val appContext = ownerContext.applicationContext
 
     // 必须用无障碍服务自己的 WindowManager：它带有无障碍窗口 token，TYPE_ACCESSIBILITY_OVERLAY
     // 才能成功 addView（用 applicationContext 的会报 BadTokenException: token null is not valid）。
     private val windowManager =
-        context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        ownerContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
     // 配色与字体跟随用户在应用内选择的主题（含 Material You 动态取色），与原版 WarningActivity
     // 通过 AppThemes 应用主题的方式保持一致；同时补上无障碍服务默认主题缺失的 Material3 属性。
-    private val themedContext = AppThemes.wrap(context)
-
-    private val density = context.resources.displayMetrics.density
+    // 注意：必须每次 show() 时重新解析——无障碍服务进程常驻，若在这里缓存 themed Context，
+    // 用户切换主题后悬浮窗会一直停在旧配色（作者的主题系统对 Activity 是 recreate 跟随的，
+    // 这里对非 Activity 绘制也保持同样的跟随行为）。
+    private val density = ownerContext.resources.displayMetrics.density
 
     private var overlayView: View? = null
     private var vibrator: Vibrator? = null
@@ -71,6 +72,7 @@ class FocusBlockOverlayManager(context: Context) {
     ): Boolean {
         if (overlayView != null) return true
         return try {
+            val themedContext = AppThemes.wrap(ownerContext)
             val view = LayoutInflater.from(themedContext).inflate(R.layout.view_focus_block_overlay, null)
             // 点击卡片外空白处与原版一致：按“取消”处理（重置连击、请回桌面并收起）。
             val dismissFromUser = {
