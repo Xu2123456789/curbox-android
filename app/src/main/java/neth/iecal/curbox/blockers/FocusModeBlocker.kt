@@ -92,7 +92,11 @@ class FocusModeBlocker : BaseBlocker() {
     private var focusKeywordsPatterns = CompiledKeywords.EMPTY
     private val blockerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val statsMutex = Mutex()
+    // 改版（v15）：悬浮窗的显示/收起与 WarningActivity 的延迟启动分开用两个 Handler，
+    // 避免相互 removeCallbacksAndMessages 清掉对方的待执行任务（放行瞬间残留/漏复查）。
     private val warningHandler = Handler(Looper.getMainLooper())
+    private val overlayHandler = Handler(Looper.getMainLooper())
+    private var pendingWarningLaunch: Runnable? = null
 
     @Volatile private var essentialPackages: Set<String> = emptySet()
 
@@ -300,16 +304,24 @@ class FocusModeBlocker : BaseBlocker() {
 
         val isNewApp = lastPackage != packageName
         lastPackage = packageName
+        val isBlocked = isAppBlocked(currentFocusModeData.focusGroupData, packageName)
         // A blocked app can reopen itself on top of the warning without another app in between.
-        if (isAppBlocked(currentFocusModeData.focusGroupData, packageName) &&
-            (isNewApp || service.activeAppPackage() == packageName)
-        ) {
+        if (isBlocked && (isNewApp || service.activeAppPackage() == packageName)) {
             // 改版：新打开的被锁 App 立即拦；同一 App 的连续事件每 1 秒最多再动作一次。
             val nowMs = SystemClock.uptimeMillis()
             if (isNewApp || nowMs - lastBlockActionMs >= 1000L) {
                 blockAppNow(packageName)
             }
             return
+        }
+
+        // 改版（v15）：拦截悬浮窗正显示时，如果用户切到了另一个未被锁的正常 App
+        // （通知栏/语音助手/分屏/耳机等途径），马上收起拦截页，避免把正常 App 也盖住。
+        // 桌面、系统界面、输入法、Curbox 自身的窗口事件不算“切走”，保留拦截页。
+        if (!isBlocked && focusOverlay.isShowing &&
+            packageName != service.packageName && !essentialPackages.contains(packageName)
+        ) {
+            hideFocusBlockOverlay()
         }
 
         if (currentFocusModeData.focusGroupData.keywords.isNotEmpty() &&
@@ -339,10 +351,12 @@ class FocusModeBlocker : BaseBlocker() {
         Log.d("focus mode", "home pressed $packageName")
     }
 
-    /** 改版（测试版）：优先用无障碍悬浮窗显示拦截页；显示失败时回退到原来的 WarningActivity。 */
+    /** 改版（v15）：优先用无障碍悬浮窗显示拦截页；显示失败时回退到原来的 WarningActivity。 */
     private fun showFocusBlockOverlay(packageName: String) {
-        warningHandler.removeCallbacksAndMessages(null)
-        warningHandler.post {
+        // 取消尚未弹出的旧 WarningActivity 启动，避免它叠在悬浮窗上。
+        pendingWarningLaunch?.let(warningHandler::removeCallbacks)
+        pendingWarningLaunch = null
+        overlayHandler.post {
             try {
                 service.blockLog.record(
                     BlockEventEntity.SOURCE_FOCUS,
@@ -351,19 +365,30 @@ class FocusModeBlocker : BaseBlocker() {
                 )
                 val shown = focusOverlay.show(
                     showStruggling = urgeSurfButtonEnabled,
-                    onDismiss = { /* 已回桌面，直接收起拦截页即可 */ },
+                    onDismiss = {
+                        // 正常路径此时已在桌面；万一 HOME 没生效且前台仍是被锁 App，
+                        // 延迟确认后重新拦截，防止点“好的”变成放行入口。
+                        overlayHandler.postDelayed({ reblockIfLockedAppStillForeground() }, 250L)
+                    },
                     onStruggle = {
+                        // 改版（v15）：先启动目标页面、成功后再收起悬浮窗（悬浮窗可见时
+                        // 无障碍服务更容易被系统允许后台启动 Activity；失败则保留拦截页）。
                         try {
                             service.startActivity(
                                 Intent(Intent.ACTION_MAIN)
                                     .addCategory(Intent.CATEGORY_HOME)
                                     .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
+                        } catch (e: Exception) {
+                            crashLogger.logNonFatalError(e)
+                        }
+                        try {
                             service.startActivity(
                                 Intent(service, UrgeSurfActivity::class.java)
                                     .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     .putExtra(UrgeSurfActivity.EXTRA_PACKAGE_NAME, "")
                             )
+                            hideFocusBlockOverlay()
                         } catch (e: Exception) {
                             crashLogger.logNonFatalError(e)
                         }
@@ -379,22 +404,30 @@ class FocusModeBlocker : BaseBlocker() {
         }
     }
 
+    /** 点“好的”后确认：若前台仍是被锁 App（HOME 未生效等异常），重新请回桌面并拦截。 */
+    private fun reblockIfLockedAppStillForeground() {
+        val data = focusModeData ?: return
+        if (data.endTimeInMillis <= System.currentTimeMillis()) return
+        val foreground = try {
+            service.activeAppPackage()
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        if (foreground == service.packageName) return
+        if (!isAppBlocked(data.focusGroupData, foreground)) return
+        lastPackage = ""
+        blockAppNow(foreground)
+    }
+
     private fun hideFocusBlockOverlay() {
         if (!::service.isInitialized) return
-        try {
-            // applySettings 跑在 IO 线程，弹/收悬浮窗统一放到主线程执行。
-            if (Looper.myLooper() == Looper.getMainLooper()) {
+        // 统一投递到 overlayHandler：与 showFocusBlockOverlay 的 post 保持 FIFO 顺序，
+        // 避免“先 post 的 show 在直接调用的 hide 之后才执行”导致解锁后残留悬浮窗。
+        overlayHandler.post {
+            try {
                 focusOverlay.hide()
-            } else {
-                warningHandler.post {
-                    try {
-                        focusOverlay.hide()
-                    } catch (_: Throwable) {
-                    }
-                }
+            } catch (_: Throwable) {
             }
-        } catch (t: Throwable) {
-            Log.e("FocusBlockOverlay", "failed to hide focus block overlay", t)
         }
     }
 
@@ -472,16 +505,22 @@ class FocusModeBlocker : BaseBlocker() {
             packageName,
             focusModeData?.focusGroupData?.groupName.orEmpty()
         )
-        warningHandler.removeCallbacksAndMessages(null)
-        warningHandler.postDelayed({
+        // 关键词拦截仍用原 WarningActivity 路径；保留原有的 100ms 延迟，并记录 runnable
+        // 供悬浮窗拦截时精确取消（不用 removeCallbacksAndMessages，避免误清其它任务）。
+        pendingWarningLaunch?.let(warningHandler::removeCallbacks)
+        val launch = Runnable {
+            pendingWarningLaunch = null
             launchWarningActivity(packageName, isPressHome)
-        }, 100)
+        }
+        pendingWarningLaunch = launch
+        warningHandler.postDelayed(launch, 100)
     }
 
     fun setupReceivers() {
         val filter = IntentFilter().apply {
             addAction(INTENT_ACTION_REFRESH_FOCUS_MODE)
             addAction(INTENT_ACTION_UNSUSPEND_ALL)
+            addAction(Intent.ACTION_SCREEN_OFF)
         }
         ContextCompat.registerReceiver(
             service, refreshReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED
@@ -661,8 +700,13 @@ class FocusModeBlocker : BaseBlocker() {
     }
 
     fun onDestroy() {
-        hideFocusBlockOverlay()
+        overlayHandler.removeCallbacksAndMessages(null)
         warningHandler.removeCallbacksAndMessages(null)
+        pendingWarningLaunch = null
+        try {
+            if (::service.isInitialized) focusOverlay.hide()
+        } catch (_: Throwable) {
+        }
         settingsJob?.cancel()
         phaseTransitionJob?.cancel()
         if (this::notificationManager.isInitialized) {
@@ -686,6 +730,10 @@ class FocusModeBlocker : BaseBlocker() {
                 }
                 INTENT_ACTION_UNSUSPEND_ALL -> {
                     AppSuspendHelper.unsuspendAllApps(context ?: service)
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    // 改版（v15）：息屏/锁屏时收起拦截悬浮窗，解锁后回桌面，下次打开被锁 App 会再次拦截。
+                    hideFocusBlockOverlay()
                 }
             }
         }

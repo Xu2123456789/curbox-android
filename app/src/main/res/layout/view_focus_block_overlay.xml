@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 改版（测试版）：由无障碍服务直接添加的全屏拦截悬浮窗（TYPE_ACCESSIBILITY_OVERLAY）。
-     不依赖后台 startActivity，避开「后台弹出界面」权限与后台启动限制。 -->
+<!-- 改版：由无障碍服务直接添加的全屏拦截悬浮窗（TYPE_ACCESSIBILITY_OVERLAY）。
+     不依赖后台 startActivity，避开「后台弹出界面」权限与后台启动限制。
+     外层套 ScrollView：横屏/大字体/小屏时卡片可滚动，不会被裁切。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/focus_block_root"
@@ -8,70 +9,84 @@
     android:layout_height="match_parent"
     android:background="@color/warning_scrim">
 
-    <com.google.android.material.card.MaterialCardView
-        android:id="@+id/focus_block_card"
+    <ScrollView
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:layout_marginHorizontal="24dp"
-        app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
-        app:cardCornerRadius="28dp"
-        app:cardElevation="0dp"
-        app:strokeWidth="0dp">
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:overScrollMode="never"
+        android:scrollbars="none">
 
-        <LinearLayout
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingStart="16dp"
-            android:paddingTop="28dp"
-            android:paddingEnd="16dp"
-            android:paddingBottom="12dp">
+            android:layout_height="wrap_content">
 
-            <TextView
-                android:id="@+id/focus_block_title"
-                style="@style/TextAppearance.Material3.HeadlineSmall"
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/focus_block_card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center"
-                android:paddingHorizontal="8dp"
-                android:text="@string/focus_block_overlay_title"
-                android:textColor="?attr/colorOnSurface"
-                android:textStyle="bold" />
+                android:layout_gravity="center"
+                android:layout_marginHorizontal="24dp"
+                android:layout_marginVertical="24dp"
+                app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+                app:cardCornerRadius="28dp"
+                app:cardElevation="0dp"
+                app:strokeWidth="0dp">
 
-            <TextView
-                android:id="@+id/focus_block_body"
-                style="@style/TextAppearance.Material3.BodyMedium"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:gravity="center"
-                android:paddingHorizontal="8dp"
-                android:text="@string/focus_block_overlay_body"
-                android:textColor="?attr/colorOnSurfaceVariant" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="16dp"
+                    android:paddingTop="28dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="12dp">
 
-            <Space
-                android:layout_width="match_parent"
-                android:layout_height="20dp" />
+                    <TextView
+                        android:id="@+id/focus_block_title"
+                        style="@style/TextAppearance.Material3.HeadlineSmall"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:paddingHorizontal="8dp"
+                        android:text="@string/focus_block_overlay_title"
+                        android:textColor="?attr/colorOnSurface"
+                        android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/btn_focus_block_struggle"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="8dp"
-                android:layout_marginBottom="4dp"
-                android:text="@string/urge_surf_struggling"
-                android:visibility="gone" />
+                    <TextView
+                        android:id="@+id/focus_block_body"
+                        style="@style/TextAppearance.Material3.BodyMedium"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:gravity="center"
+                        android:paddingHorizontal="8dp"
+                        android:text="@string/focus_block_overlay_body"
+                        android:textColor="?attr/colorOnSurfaceVariant" />
 
-            <Button
-                android:id="@+id/btn_focus_block_ok"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="8dp"
-                android:layout_marginTop="4dp"
-                android:minHeight="56dp"
-                android:text="@string/okay" />
-        </LinearLayout>
-    </com.google.android.material.card.MaterialCardView>
+                    <Space
+                        android:layout_width="match_parent"
+                        android:layout_height="20dp" />
+
+                    <Button
+                        android:id="@+id/btn_focus_block_struggle"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="8dp"
+                        android:layout_marginBottom="4dp"
+                        android:text="@string/urge_surf_struggling"
+                        android:visibility="gone" />
+
+                    <Button
+                        android:id="@+id/btn_focus_block_ok"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="8dp"
+                        android:layout_marginTop="4dp"
+                        android:minHeight="56dp"
+                        android:text="@string/okay" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+        </FrameLayout>
+    </ScrollView>
 </FrameLayout>

@@ -36,6 +36,8 @@ class FocusBlockOverlayManager(context: Context) {
 
     /**
      * 显示拦截悬浮窗。已经显示时直接返回 true。
+     * 注意：点击“好的”会先收起再回调 onDismiss；点击“我现在很难熬”只回调 onStruggle，
+     * 由调用方决定何时收起（例如先启动目标页面，成功后再收起，失败则保留拦截页）。
      * @param showStruggling 是否显示“我现在很难熬”按钮（跟随用户设置）
      * @param onDismiss 点击“好的”后的回调
      * @param onStruggle 点击“我现在很难熬”后的回调
@@ -60,7 +62,6 @@ class FocusBlockOverlayManager(context: Context) {
             if (showStruggling) {
                 struggle.visibility = View.VISIBLE
                 struggle.setOnClickListener {
-                    hide()
                     onStruggle()
                 }
             } else {
