@@ -32,6 +32,7 @@ import neth.iecal.curbox.data.db.FocusStatsEntity
 import neth.iecal.curbox.data.models.AppBlockerWarningScreenConfig
 import neth.iecal.curbox.data.models.CycleLockConfig
 import neth.iecal.curbox.data.models.CycleLockLogic
+import neth.iecal.curbox.data.models.CycleLockPhase
 import neth.iecal.curbox.data.models.FocusBlockMode
 import neth.iecal.curbox.data.models.ManualFocusGroup
 import neth.iecal.curbox.data.models.PomodoroPhase
@@ -92,6 +93,9 @@ class FocusModeBlocker : BaseBlocker() {
         )
 
     @Volatile private var urgeSurfConfig = UrgeSurfConfig()
+    // 改版（v19）：周期锁阶段跟踪——提示音只在阶段真切换时播；统计会话跟随阶段登记/完结。
+    @Volatile private var lastCyclePhaseKey: String? = null
+    @Volatile private var lastCycleGroupId: String? = null
     private lateinit var soundPlayer: FocusModeSoundPlayer
     private lateinit var crashLogger: CrashLogger
     private val keywordBlocker = KeywordBlocker()
@@ -203,6 +207,65 @@ class FocusModeBlocker : BaseBlocker() {
                     actualEndTimeInMillis = session.estimatedEndTimeInMillis
                 )
             )
+        }
+    }
+
+    /**
+     * 改版（v19）：周期锁接入作者的专注统计体系。
+     * 锁定阶段确保该组有一条进行中的会话（开始=阶段开始，预计结束=阶段结束）；
+     * 进入放行窗口时把会话完结——与作者手动专注的统计语义一致，
+     * 专注图表/成就因此能计入周期锁锁定的时间。
+     * 同时清理不属于当前周期锁组的残留“进行中”会话（如手动专注进行中开启周期锁的场景），
+     * 避免它们永久卡住该组的成就判定。
+     */
+    private suspend fun reconcileCycleFocusStats(
+        group: ManualFocusGroup,
+        config: CycleLockConfig,
+        phase: CycleLockPhase
+    ) = statsMutex.withLock {
+        val statsDao = AppDatabase.getInstance(service).focusStatsDao()
+        val now = System.currentTimeMillis()
+        for (stale in statsDao.getRunningSessions().filter { it.groupId != group.groupId }) {
+            statsDao.update(stale.stoppedAt(now))
+        }
+        val running = statsDao.getRunningSessions().filter { it.groupId == group.groupId }
+        if (!phase.isLocked) {
+            for (session in running) {
+                statsDao.update(
+                    session.copy(
+                        status = 1,
+                        actualEndTimeInMillis = session.estimatedEndTimeInMillis
+                    )
+                )
+            }
+            return@withLock
+        }
+        if (running.any { it.estimatedEndTimeInMillis == phase.phaseEnd }) return@withLock
+        val extended = running.firstOrNull {
+            it.estimatedEndTimeInMillis > now && it.estimatedEndTimeInMillis < phase.phaseEnd
+        }
+        if (extended != null) {
+            statsDao.update(extended.copy(estimatedEndTimeInMillis = phase.phaseEnd))
+            return@withLock
+        }
+        for (session in running) statsDao.update(session.stoppedAt(now))
+        statsDao.insert(
+            FocusStatsEntity(
+                groupId = group.groupId,
+                startTimeInMillis = phase.phaseStart,
+                estimatedEndTimeInMillis = phase.phaseEnd,
+                actualEndTimeInMillis = 0L,
+                status = 0
+            )
+        )
+    }
+
+    /** 改版（v19）：周期锁结束后完结其组的全部进行中会话（按预计结束时间收尾）。 */
+    private suspend fun completeCycleGroupSessions(groupId: String) = statsMutex.withLock {
+        val statsDao = AppDatabase.getInstance(service).focusStatsDao()
+        val now = System.currentTimeMillis()
+        for (session in statsDao.getRunningSessions().filter { it.groupId == groupId }) {
+            statsDao.update(session.stoppedAt(now))
         }
     }
 
@@ -601,6 +664,16 @@ class FocusModeBlocker : BaseBlocker() {
         cycleLockGroup = activeCycleGroup
         if (cyclePhase != null && activeCycleGroup != null) {
             val effectiveCycleGroup = activeCycleGroup
+            val effectiveCycleConfig = cycleConfig ?: return
+            // 改版（v19）：阶段真切换时播作者的提示音（首次运行/同阶段不响），
+            // 并把锁定阶段登记进作者的专注统计会话（含清理残留的旧组会话）。
+            val phaseKey = if (cyclePhase.isLocked) CyclePhaseSounds.PHASE_LOCKED else CyclePhaseSounds.PHASE_WINDOW
+            val previousPhaseKey = lastCyclePhaseKey
+            lastCyclePhaseKey = phaseKey
+            lastCycleGroupId = effectiveCycleGroup.groupId
+            CyclePhaseSounds.effectFor(previousPhaseKey, phaseKey)?.let { effect ->
+                if (this::soundPlayer.isInitialized) soundPlayer.play(effect)
+            }
             focusModeData = if (cyclePhase.isLocked) {
                 ManualFocusModeData(effectiveCycleGroup, cyclePhase.phaseEnd, isCycleLock = true)
             } else {
@@ -637,7 +710,29 @@ class FocusModeBlocker : BaseBlocker() {
                 warningHandler.removeCallbacks(cycleForegroundRecheck)
                 warningHandler.postDelayed(cycleForegroundRecheck, 700L)
             }
+            try {
+                reconcileCycleFocusStats(effectiveCycleGroup, effectiveCycleConfig, cyclePhase)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                crashLogger.logNonFatalError(Exception(t))
+            }
             return
+        }
+
+        // 改版（v19）：周期锁结束/被停止后，完结其锁定阶段登记的统计会话。
+        if (lastCyclePhaseKey != null) {
+            val endedGroupId = lastCycleGroupId
+            lastCyclePhaseKey = null
+            if (endedGroupId != null) {
+                try {
+                    completeCycleGroupSessions(endedGroupId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    crashLogger.logNonFatalError(Exception(t))
+                }
+            }
         }
 
         val (groupId, endTimeInMillis) = settings.activeManualFocusGroupId
