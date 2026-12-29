@@ -8,11 +8,14 @@ import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
-import androidx.appcompat.view.ContextThemeWrapper
+import android.view.animation.PathInterpolator
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import neth.iecal.curbox.R
+import neth.iecal.curbox.utils.AppThemes
 
 /**
- * 改版（测试版）：周期锁/专注模式的拦截页，由无障碍服务直接添加全屏悬浮窗显示。
+ * 改版：周期锁/专注模式的拦截页，由无障碍服务直接添加全屏悬浮窗显示。
  *
  * 原实现先 pressHome() 再 startActivity(WarningActivity)：在澎湃OS 等系统上，回到桌面后
  * 服务已处于后台，启动 Activity 会被「后台弹出界面 / 后台启动限制」中止，表现就是
@@ -26,9 +29,11 @@ class FocusBlockOverlayManager(context: Context) {
     private val windowManager =
         context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-    // 服务进程的默认 Context 主题不含 Material3 属性（colorSurfaceContainerHigh 等），
-    // 直接加载 MaterialCardView 会 InflateException，因此这里套上应用主题再加载布局。
-    private val themedContext = ContextThemeWrapper(context, R.style.Theme_Curbox)
+    // 配色与字体跟随用户在应用内选择的主题（含 Material You 动态取色），与原版 WarningActivity
+    // 通过 AppThemes 应用主题的方式保持一致；同时补上无障碍服务默认主题缺失的 Material3 属性。
+    private val themedContext = AppThemes.wrap(context)
+
+    private val density = context.resources.displayMetrics.density
 
     private var overlayView: View? = null
 
@@ -85,13 +90,51 @@ class FocusBlockOverlayManager(context: Context) {
                     fitInsetsTypes = 0
                 }
             }
+            // 与原版 WarningActivity 一样把系统栏/刘海区域让给内容，横屏时卡片也不会顶到挖孔。
+            val scroll = view.findViewById<View>(R.id.focus_block_scroll)
+            ViewCompat.setOnApplyWindowInsetsListener(scroll) { v, insets ->
+                val bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or
+                        WindowInsetsCompat.Type.displayCutout()
+                )
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                WindowInsetsCompat.CONSUMED
+            }
             windowManager.addView(view, params)
             overlayView = view
+            playEntranceAnimation(view)
             true
         } catch (t: Throwable) {
             Log.e("FocusBlockOverlay", "failed to show focus block overlay", t)
             overlayView = null
             false
+        }
+    }
+
+    /** 与原版拦截页相同的入场节奏：遮罩淡入 → 卡片上浮放大 → 文字延迟淡入。 */
+    private fun playEntranceAnimation(root: View) {
+        root.alpha = 0f
+        root.animate().alpha(1f).setDuration(SCRIM_FADE_MS).start()
+        val card = root.findViewById<View>(R.id.focus_block_card)
+        card.alpha = 0f
+        card.translationY = 24f * density
+        card.scaleX = 0.96f
+        card.scaleY = 0.96f
+        card.animate()
+            .alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+            .setDuration(CARD_ENTER_MS)
+            .setInterpolator(EMPHASIZED_EASE)
+            .start()
+        listOf(R.id.focus_block_title, R.id.focus_block_body).forEach { id ->
+            root.findViewById<View>(id).apply {
+                alpha = 0f
+                translationY = 8f * density
+                animate().alpha(1f).translationY(0f)
+                    .setStartDelay(MESSAGE_ENTER_DELAY_MS)
+                    .setDuration(MESSAGE_ENTER_MS)
+                    .setInterpolator(EMPHASIZED_EASE)
+                    .start()
+            }
         }
     }
 
@@ -102,5 +145,13 @@ class FocusBlockOverlayManager(context: Context) {
             windowManager.removeView(view)
         } catch (_: Throwable) {
         }
+    }
+
+    private companion object {
+        const val SCRIM_FADE_MS = 220L
+        const val CARD_ENTER_MS = 420L
+        const val MESSAGE_ENTER_DELAY_MS = 140L
+        const val MESSAGE_ENTER_MS = 600L
+        val EMPHASIZED_EASE = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
     }
 }
